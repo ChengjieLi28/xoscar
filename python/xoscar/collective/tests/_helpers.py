@@ -40,8 +40,7 @@ IS_LINUX = sys.platform.startswith("linux")
 IS_MACOS = sys.platform == "darwin"
 # WSL reports Linux as sys.platform; keep the distinction for reporting only.
 IS_WSL = IS_LINUX and (
-    "microsoft" in platform.release().lower()
-    or bool(os.environ.get("WSL_DISTRO_NAME"))
+    "microsoft" in platform.release().lower() or bool(os.environ.get("WSL_DISTRO_NAME"))
 )
 
 #: Gloo transport used by the native extension on this platform.
@@ -193,19 +192,25 @@ def nccl_available() -> bool:
     return bool(detect_capabilities()["nccl_available"])
 
 
-def capability_skip_reason(*, min_gpus: int = 0, require_nccl: bool = False) -> Optional[str]:
+def capability_skip_reason(
+    *, min_gpus: int = 0, require_nccl: bool = False
+) -> Optional[str]:
     """Return a human-readable skip reason, or ``None`` when requirements hold."""
     caps = detect_capabilities()
     if min_gpus > 0:
         if not caps["cupy_installed"]:
-            return f"requires {min_gpus} GPU(s): CuPy is not installed ({caps['error']})"
+            return (
+                f"requires {min_gpus} GPU(s): CuPy is not installed ({caps['error']})"
+            )
         if caps["gpu_count"] < min_gpus:
             return (
                 f"requires {min_gpus} GPU(s), found {caps['gpu_count']} "
                 f"(cupy {caps['cupy_version']})"
             )
     if require_nccl and not caps["nccl_available"]:
-        return f"requires NCCL via cupy.cuda.nccl: {caps['error'] or 'NCCL unavailable'}"
+        return (
+            f"requires NCCL via cupy.cuda.nccl: {caps['error'] or 'NCCL unavailable'}"
+        )
     return None
 
 
@@ -492,7 +497,9 @@ def run_ranks(
         port = None
     ctx = mp.get_context(mp_context)
     log_dir = tempfile.mkdtemp(prefix="xoscar-ranks-")
-    log_paths = [os.path.join(log_dir, f"rank-{rank}.log") for rank in range(world_size)]
+    log_paths = [
+        os.path.join(log_dir, f"rank-{rank}.log") for rank in range(world_size)
+    ]
     processes = []
     start = time.monotonic()
     deadline = start + float(timeout)
@@ -535,7 +542,9 @@ def run_ranks(
         for path in log_paths:
             try:
                 if os.path.exists(path) and os.path.getsize(path) > 0:
-                    logs.append(Path(path).read_text(encoding="utf-8", errors="replace"))
+                    logs.append(
+                        Path(path).read_text(encoding="utf-8", errors="replace")
+                    )
                 else:
                     logs.append("")
             except OSError:  # pragma: no cover - log disappeared
@@ -550,10 +559,11 @@ def run_ranks(
             log_dir=log_dir if (failed or keep_logs) else None,
         )
         if failed and check:
+            duration_text = round(duration, 2)
             lines = [
                 f"multi-rank run {label or getattr(target, '__name__', target)!r} failed: "
                 f"exitcodes={result.exitcodes} timed_out={timed_out} "
-                f"duration={duration:.2f}s timeout={timeout}s"
+                f"duration={duration_text}s timeout={timeout}s"
             ]
             for rank, (code, text) in enumerate(zip(result.exitcodes, logs)):
                 tail = "\n".join(text.strip().splitlines()[-25:]) or "<no output>"
@@ -610,7 +620,9 @@ def join_all(processes: Iterable[Any], timeout: float = 60.0) -> None:
     assert exitcodes == [0] * len(processes), f"rank exit codes: {exitcodes}"
 
 
-def wait_until(predicate: Callable[[], bool], *, timeout: float = 10.0, interval: float = 0.01) -> bool:
+def wait_until(
+    predicate: Callable[[], bool], *, timeout: float = 10.0, interval: float = 0.01
+) -> bool:
     """Poll *predicate* until it is true or *timeout* elapses."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

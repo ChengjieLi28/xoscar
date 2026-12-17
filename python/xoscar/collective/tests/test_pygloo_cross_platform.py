@@ -30,12 +30,7 @@ import numpy as np
 import pytest
 
 from .. import xoscar_pygloo as xp
-from ._helpers import (
-    GLOO_TRANSPORT,
-    IS_LINUX,
-    make_gloo_context,
-    run_ranks,
-)
+from ._helpers import GLOO_TRANSPORT, IS_LINUX, make_gloo_context, run_ranks
 
 pytestmark = [
     pytest.mark.collective,
@@ -114,7 +109,9 @@ def worker_reduce_gather_allgather(rank, port):
     # reduce with root=1 (group-local rank); non-root recv must stay untouched.
     send = (np.arange(n, dtype=np.int32) + 1) * (rank + 1)
     recv = np.full(n, -7, dtype=np.int32)
-    xp.reduce(r.context, send.ctypes.data, recv.ctypes.data, n, _dt(), xp.ReduceOp.SUM, 1, 5)
+    xp.reduce(
+        r.context, send.ctypes.data, recv.ctypes.data, n, _dt(), xp.ReduceOp.SUM, 1, 5
+    )
     if rank == 1:
         np.testing.assert_array_equal(recv, (np.arange(n, dtype=np.int32) + 1) * 6)
     else:
@@ -236,7 +233,9 @@ def worker_alltoall_allgatherv(rank, port):
     xp.allgatherv(r.context, vsend.ctypes.data, vrecv.ctypes.data, per, _dt(), 4)
     np.testing.assert_array_equal(
         vrecv,
-        np.concatenate([(i + 1) * 10 + np.arange(per, dtype=np.int32) for i in range(p)]),
+        np.concatenate(
+            [(i + 1) * 10 + np.arange(per, dtype=np.int32) for i in range(p)]
+        ),
     )
     r.close()
 
@@ -249,7 +248,9 @@ def worker_allgatherv_counts(rank, port):
     local = counts[rank]
     send = (rank + 1) * 10 + np.arange(local, dtype=np.int32)
     recv = np.full(total, -1, dtype=np.int32)
-    xp.allgatherv(r.context, send.ctypes.data, recv.ctypes.data, total, _dt(), 0, counts)
+    xp.allgatherv(
+        r.context, send.ctypes.data, recv.ctypes.data, total, _dt(), 0, counts
+    )
     expected = np.concatenate(
         [(i + 1) * 10 + np.arange(counts[i], dtype=np.int32) for i in range(3)]
     )
@@ -266,7 +267,13 @@ def worker_reduce_scatter(rank, port):
     send_before = send.copy()
     recv = np.full(counts[rank], -1, dtype=np.int32)
     xp.reduce_scatter(
-        r.context, send.ctypes.data, recv.ctypes.data, total, counts, _dt(), xp.ReduceOp.SUM
+        r.context,
+        send.ctypes.data,
+        recv.ctypes.data,
+        total,
+        counts,
+        _dt(),
+        xp.ReduceOp.SUM,
     )
     offset = sum(counts[:rank])
     idx = np.arange(offset, offset + counts[rank], dtype=np.int32)
