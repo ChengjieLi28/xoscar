@@ -159,8 +159,14 @@ def allreduce_public(*args, **kwargs):
 
 
 def _process_stats():
+    import gc
+
     import psutil
 
+    # Collect cyclic garbage before sampling so the counters describe active
+    # resources rather than reference cycles waiting for the GC (for example a
+    # finished executor thread object).  Active leaks still show up.
+    gc.collect()
     proc = psutil.Process()
     nthreads = threading.active_count()
     handles = None

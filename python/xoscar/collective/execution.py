@@ -399,6 +399,12 @@ class SerialExecutor:
                 current = self._current
                 self._current = None
                 self._worker_exited = True
+                # Break the executor -> Thread -> bound-method -> executor
+                # reference cycle as soon as the worker exits, so the OS
+                # thread handle is released deterministically (not only when
+                # the cyclic GC happens to run).  ``close()`` already holds a
+                # local reference to the Thread it joins.
+                self._worker = None
                 queued = list(self._queue)
                 self._queue.clear()
                 # The loop only exits early on an internal error.  Fail any
