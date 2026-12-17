@@ -2,26 +2,36 @@
 
 > 对应交接书：`D:\workspace\xoscar-collective-handoff.md`（T01–T20，§4/§5/§6）
 > 基线：`xorbitsai/xoscar` `main` = `08f5771831084e8b0ef8c4ac9ba21cc455082e8d`（2026-12-14）
-> 分支：`collective/tests-ci-benchmarks`（worktree `D:\workspace\xoscar-wt\tests-bench`）；
-> 本报告由 tests-bench 建立并填写 T19/T20；T01–T18 的实现与验证由各分支 owner 提交、
-> 由 lead 在 `collective/integration` 汇总后补全（见各 `D:\workspace\xoscar-wt\notes\evidence-*.md`）。
+> 集成分支：`collective/integration`（worktree `D:\workspace\xoscar-wt\integration`），由 lead 依次合并
+> `collective/gloo-bindings`（A）、`collective/validation-and-gloo-api`（B）、
+> `collective/nccl-and-lifecycle`（C）、`collective/async-executor-workspace`（D）、
+> `collective/tests-ci-benchmarks`（E）及 T19 后续修复。PR 栈与合并顺序见 §9。
+> 本报告由 tests-bench 建立 §1/§3/§4/§5 基线；各 owner 的证据在 `D:\workspace\xoscar-wt\notes\evidence-*.md`，
+> lead 在集成分支上完成候选构建/测试/benchmark 并补全 T01–T18、候选结果与签收。
 
 ## 0. 状态速览
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
-| T19 测试、CI 与多 GPU 覆盖（CPU/Windows/libuv + Linux/TCP 部分） | **本分支完成**（候选真机多卡部分待 lead 在 integration 上跑） | 见 §3；Windows 基线集合测试 27 passed/17 skipped → **39 passed/14 skipped/1 xfailed**；`test_core` 在 Windows 原生通过（3 ranks, 8 ops, reduce_scatter Linux-only guarded）；新增 `test_pygloo_cross_platform.py`、`_helpers.py`、`test_argument_policy.py`；TCPStore 测试全部动态端口并在 Windows 启用。 |
-| T20 可复现 benchmark 与回归报告 | **本分支完成基线测量**（候选数据待 lead 在 integration 上跑） | 见 §4；`python/benchmarks/benchmark_collective.py`、`compare_collective.py`、`profile_collective.py`；原始基线 JSON 在 `python/benchmarks/results/`；基线复现证据在 `notes/baseline/`。 |
-| T17e 示例 | 本分支完成 `python/examples/collective_demo.py` + `README.md`；文档页由 validation 分支提供 | 见 §6。 |
-| T01–T18 实现 | 由对应分支负责；本报告不预判 | 状态表 §2 给出分支/证据入口，lead 汇总时填写“完成/已实现待真机验证/…”。 |
+| T01–T18 实现 | **全部落地**（T05/T10/T12/T14 真多卡拓扑、候选 profiler 与候选 Linux 全量见 §8/§10 的明确未验证项） | 状态/提交/证据见 §2；Windows 集成测试 **274 passed / 18 skipped / 4 deselected / 1 xpassed**（2026-12-18 00:37，集成 `9b417fb` 工作树）。 |
+| T19 测试、CI 与多 GPU 覆盖 | **完成（Windows/libuv 集成全量；Linux/TCP 各分支验证；单 GPU 多 rank NCCL 真机 2/3-rank 子组验证）**；真多卡、旧 `test_nccl.py` 重构后真机复测、WSL 集成全量待补 | 见 §3 与 §8.2：Windows 基线 27p/17s → 最终 274p/18s/4d/1xp；`test_core` Windows 原生 2/2；GPU 测试 gating 兼容 2 GPU 或单 GPU+NCCL≥2.32；CI `-m "cuda or nixl"` 收到 4 个 cuda 测试。 |
+| T20 可复现 benchmark 与回归报告 | **基线 + Windows 候选已测**（full 417 行、256 MiB、overlap、T07、T08/T11/T18 专项）；Linux/NCCL 候选因 WSL GPU 事件未跑 | 见 §4、§8.3–§8.6；`python/benchmarks/` 脚本 + `results/` 原始 JSON；overlap efficiency 基线 0.05 → 候选 **~1.00**。 |
+| T17e 文档/示例 | 完成：`doc/source/user_guide/collective.rst`（含生命周期/stream/executor/workspace 等 5 节新增）、`python/examples/collective_demo.py`（补 CUDA event 依赖）、pyi/存根/核心 docstring 同步 | 见 §6、§8.6。 |
 
 **不要混淆的边界**
 
 * 单 GPU 真机（RTX 4070 Ti SUPER 16 GB）：NCCL 数据是 **同一物理 GPU 上模拟多 rank**
   （`NCCL_MULTI_RANK_GPU_ENABLE=1`，所有 rank `Device(0)`），不是多卡拓扑；真多卡结果标为待验证。
 * 基线 scatter 经过 `pg`/`api` 层的数据因 T01 被标为 `valid:false`，**不参与**任何基线/候选对比；
-  `native` 层 scatter 在基线上正确且有效（见 §4.3）。
-* 本分支只提交了基线测量；**没有**在 integration 候选上测过，所有“候选预期”均标注为待运行。
+  `native` 层 scatter 在基线上正确且有效（见 §4.3）。候选的 38 条 `pg`/`api` scatter 全部 `valid:true`。
+* **WSL 事故（诚实记录）**：在最后一轮验证时，WSL 的 GPU adapter lock（`dxgglobal_acquire_process_adapter_lock`）
+  被并发 CuPy/NCCL 进程卡死，VM 内进程 D 状态、`wsl --shutdown` 失效，主机一度卡顿；用户明确要求停止
+  启动/重置 WSL VM、NCCL 可用更轻量方式否则跳过。此后未再运行任何 WSL/GPU 命令。因此：
+  Linux 全量证据来自合并前各分支的 WSL 运行（A/B/C/E/D 各自通过，见 §8.2），**集成分支的 WSL 全量套件与
+  Linux/NCCL 候选 benchmark/profiler 未完成**；真实 NCCL 正确性证据来自事故发生前通过的
+  `test_nccl_gpu.py` 2 次运行，详见 §8.2/§10。不要把这些未完成项计入“已通过”。
+* 本报告 §1/§3/§4/§5 保留 tests-bench 基线阶段内容（“候选待跑”字样属于当时状态）；最终候选结果在 §8，
+  签收清单在 §10。
 
 ## 1. 环境
 
@@ -51,32 +61,38 @@ gloo `74cc005`、libuv `840404c`、pybind11 `f5fbe86`），未提交任何构建
 
 ## 2. 任务总表（T01–T20）
 
-> T01–T18 的“状态/提交/证据”由各 owner 与 lead 在 integration 汇总时填写；下表只列本报告写作时
-> 可核实的入口（以 `notes/evidence-*.md` 为准）。T19/T20 由本分支完整填写。
+> 状态列：**完成** = 实现 + 回归测试 + 本机对应平台证据；括号内为未能在单 GPU/事故环境验证的项，详见 §8/§10。
+> 提交列给出主要分支提交（A=`collective/gloo-bindings`、B=`collective/validation-and-gloo-api`、
+> C=`collective/nccl-and-lifecycle`、D=`collective/async-executor-workspace`、E=`collective/tests-ci-benchmarks`，
+> 均在 `collective/integration` 合并；合并点见 §9）。
 
-| 编号 | 工作 | 状态 | 分支 / 提交 | 证据入口 |
+| 编号 | 工作 | 状态 | 主要提交（分支） | 证据入口 |
 |---|---|---|---|---|
-| T01 | Gloo scatter 单片计数及边界 | 待 lead 汇总（gloo-bindings + validation 回归） | `collective/gloo-bindings`、`collective/validation-and-gloo-api`（`7cee0ef` 含 T01 bounds 测试） | `notes/evidence-*.md`；本报告 §5.1 记录基线安全复现（pad 保护区被改写）；`test_pygloo_cross_platform.py::test_process_group_scatter_guards_t01`（xfail→xpass） |
-| T02 | Gloo reduce 数组释放与异常安全 | 待 lead 汇总 | `collective/gloo-bindings` | 各分支 evidence；本报告 §4 基线 `reduce` 性能行（T02 临时分配/异常安全） |
-| T03 | Gloo 阻塞算子释放 GIL | 待 lead 汇总 | `collective/gloo-bindings` | 本报告 §5.3 基线心跳 0/30；`test_pygloo_threading.py` 在 Windows 通过（15 passed 合计） |
-| T04 | 两后端缓冲区校验 | 待 lead 汇总 | `collective/validation-and-gloo-api`（`c790551`、`d4efd83`）；NCCL 侧 `collective/nccl-and-lifecycle` | `notes/evidence-validation.md`；本报告 §5.2 基线 strided 复现 `[0,-1]` |
-| T05 | NCCL 子组通信器初始化 | 待 lead 汇总（nccl-core WIP） | `collective/nccl-and-lifecycle` | `notes/evidence-nccl-lifecycle.md`；gpu-env NCCL 2.32.7 单 GPU 多 rank 探针通过 2/3 ranks |
-| T06 | NCCL broadcast 移除全量比较 | 待 lead 汇总（nccl-core WIP） | `collective/nccl-and-lifecycle` | `notes/evidence-nccl-lifecycle.md`；gpu-env `notes/profiler_trace.json` 显示 `cupy_not_equal`/`cupy_cub_any_pass*`/`cudaDeviceSynchronize`/DtoH；本分支 `profile_collective.py` + 基线 profiler JSON 见 §5.6 |
-| T07 | Gloo allreduce 公开算法选项 | 待 lead 汇总 | `collective/validation-and-gloo-api`（`d4efd83`） | `notes/evidence-validation.md`；本报告 §5.4 基线 RING/BCUBE 数据；`test_pygloo_cross_platform.py` 参数化 RING/BCUBE |
-| T08 | Gloo reduce_scatter/reduce 临时内存 | 待 lead 汇总 | gloo-bindings + async-agent | 各分支 evidence；本报告 §4 基线 reduce/reduce_scatter 分配与延迟 |
-| T09 | NCCL scatter 去除重复拼接 | 待 lead 汇总（nccl-core WIP） | `collective/nccl-and-lifecycle` | `profile_collective.py` 的 `concatenate_calls` / `pool_total_delta` / 非 root 分配（§5.6） |
-| T10 | NCCL 默认组/子组统一实现 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | 各分支 evidence |
-| T11 | Gloo 通信移出 Actor 事件循环 | 待 lead 汇总 | `collective/async-executor-workspace` | 各分支 evidence；本报告 §5.5 overlap 基线（efficiency≈0） |
-| T12 | NCCL stream 和完成语义 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | `profile_collective.py` 的 sync/D2H 分类（§5.6） |
-| T13 | NCCL reduce_scatter 等长约束 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | 各分支 evidence；`test_argument_policy.py` NCCL 参数策略 |
-| T14 | NCCL alltoall 分发与分组安全 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | `profile_collective.py` 的 `t14_path`（native vs grouped、groupStart/End 计数） |
-| T15 | 通信组与资源生命周期 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | 各分支 evidence；T17e 示例在候选上调用 `destroy_process_group`（特征检测） |
-| T16 | Gloo C++ dtype 分发与单指针接口 | 待 lead 汇总 | `collective/gloo-bindings` | 各分支 evidence；本报告 §4 的 `native` 层数据 |
-| T17a–d | allgatherv、枚举、位运算、能力矩阵 | 待 lead 汇总 | gloo-bindings（a/b/c）、validation-gloo（d）、nccl-core（d NCCL） | `notes/evidence-validation.md`；`test_pygloo_cross_platform.py` 的 allgatherv counts（feature-detect） |
-| T17e | 签名与入口一致 + 示例/文档 | **本分支示例 + 测试完成**；文档页在 validation 分支 | `collective/tests-ci-benchmarks`：`f6621b5`（`test_argument_policy.py`、`python/examples/collective_demo.py`、`python/examples/README.md`）；`d4efd83` 的 `doc/source/user_guide/collective.rst` | §6；`test_argument_policy.py`（旧位置参数兼容全通过；错误参数在候选上严格报错，基线按能力检测 skip） |
-| T18 | 入口与 ActorRef 获取开销 | 待 lead 汇总 | `collective/async-executor-workspace` | 本报告 §5.5 基线分层计时（env 0.30 µs / actor_ref 0.41 ms / RPC 0.45 ms / PG 0.38 ms / public 1.86 ms / native 0.38 ms）；benchmark `api` 层 `actor_ping_ms` |
-| T19 | 测试、CI 与多 GPU 覆盖 | **本分支完成（CPU/Windows/libuv/Linux-TCP 部分）**；真机多卡待 lead | `collective/tests-ci-benchmarks`（`5fc1138`、`f6621b5`） | §3 |
-| T20 | 可复现 benchmark 与回归报告 | **本分支完成基线**；候选待 lead 在 integration 上运行 | `collective/tests-ci-benchmarks`（`24c871c`、`191a347`） | §4、§5；`python/benchmarks/results/*.json`；`notes/baseline/*.json` |
+| T01 | Gloo scatter 单片计数及边界 | **完成** | `336c63d`、`94cc5ff`、`92c6d7d`、`b7dc98d`、`89f5e8f`（A）；`d4efd83`、`7cee0ef`（B） | C++ `size`=每片元素数、仅 root 校验 P 片、非 root 空指针；Python `ProcessGroupGloo.scatter` 校验并传 `recv.size`。`test_gloo_bindings_extra.py`（guard 视图/非零 root/3 rank/错误片数与长度）、`test_gloo_algorithms.py::test_gloo_scatter_per_slice_bounds`；候选复现 `candidate-t01-scatter-guard.json`：guards 保持 -1、不再写 901/902；`test_pygloo_cross_platform.py` T01 xfail→**xpass**；候选 benchmark 38/38 条 pg/api scatter 行 `valid:true`。 |
+| T02 | Gloo reduce 数组释放与异常安全 | **完成** | `336c63d`（A） | 非 root 临时缓冲改 `std::unique_ptr<T[]>` / `Workspace::Lease`（RAII），root 用调用方 recvbuf 且绝不释放；异常/超时释放。`test_gloo_bindings_extra.py`：2/3 rank、非零 root、多 dtype、非 root 哨兵不变、超时后 workspace 统计正常；**ASan/LSan 实跑**：单独 ASan 构建 77 MB `xoscar_pygloo`，9 个定向测试通过且无 ASan 报告；LSan 无泄漏报告（日志见 `notes/evidence-gloo-cpp.md`）。 |
+| T03 | Gloo 阻塞算子释放 GIL | **完成**（free-threaded 仅基线 3.14t 构建+冒烟；候选 3.14t 因 WSL 停止未重建） | `336c63d`、`89f5e8f`（A） | 全部阻塞集合算子加 `gil_scoped_release`（含 Linux reduce_scatter/allgatherv/barrier），send/recv 保留；`connectFullMesh(release_gil=True)` 仅显式 native store，TCPStore 构造/get_bytes/wait 释放 GIL。`test_gloo_gil.py`（进程间事件握手）Windows 36p/2s，WSL **14 passed**（含 reduce_scatter）；候选复现 `candidate-t03-gil-heartbeat.json`：recv 49、allreduce 49、barrier 49 次心跳（基线 51/0/0）；基线 WSL 3.14t 构建成功且 2-rank allreduce 冒烟通过（`gil_disabled=True`）；free-threaded 候选重建待 CI `free_threaded` job（`CI/test_free_threading.py` 已加 helper 检查）。 |
+| T04 | 两后端缓冲区校验 | **完成** | `c790551`、`d4efd83`、`7cee0ef`、`106d09f`（B）；NCCL 接入 `4c9c326`（C） | `utils.py` 共享校验层（`BufferInfo`/`resolve_buffer`/各算子 `validate_*`、`is_noop`、overlap、root/counts/tag/stream/algorithm/inplace）：9 dtype、C 连续、本机字节序、只读输出、短输出、错误 root、不可整除、错误 counts、零长 no-op、溢出、dtype/op/backend 能力；spy 断言负例 **零次** native 调用，正常路径指针 == `ctypes.data`。`test_validation.py` **87 passed**；候选复现 `candidate-t04-strided.json`：strided allreduce 现在 `ValueError`（基线错误结果 `[10,-1]`）；NCCL fake-device/block-scatter/host-buffer/equal-count 用例；WSL 分支进 94 passed。 |
+| T05 | NCCL 子组通信器初始化 | **完成（真多卡待验证）** | `a1c649d`、`4c9c326`、`8c831ed`（C） | 新 `CollectiveSession`：C++ TCPStore + session nonce，键 `xoscar/{nonce}/{backend}/{member fingerprint}/g{generation}/nccl_id`（generation 每次尝试递增；nonce 防同端口重建旧键）；每个默认组/子组各建自己的 `NcclCommunicator`，组内 rank 0 写 raw 128-byte ID，其余等待读取（默认组 peer 不再用局部编号）。**无 GPU mock**：`test_nccl_mock.py` 46 passed（键/读写者/peer/ID 负值与零字节 roundtrip/缺失成员超时/失败重试/非成员不参与）；**真 NCCL**：`test_nccl_gpu.py` WSL **2 passed in 41.66s**，覆盖 2-rank 默认 8 算子与 3-rank 的 `[1,2]`、`[0,2]` 子组、非零 root 广播、非成员隔离、销毁重建（单物理 GPU 3 rank 模拟，见 §8.2）；真多卡拓扑待硬件。 |
+| T06 | NCCL broadcast 移除全量比较 | **完成（候选 profiler 待补）** | `4c9c326`（C） | unified broadcast 单次 `comm.broadcast(send_ptr, recv_ptr, ...)`：root 真 send 指针或 `send_data=None` 用 recv，非 root recv 指针；无 `(recv != send).any()`、无复制、无 D2H。`test_nccl_mock.py` 断言单次调用/无比较无复制；真 GPU `default_suite` 用 `-0.0`/NaN payload 位模式校验通过并断言 CuPy pool `used_bytes` 前后不变（未额外分配）；基线 CUPTI 证据 `notes/profiler_trace.json` 捕获 `cupy_not_equal__float32_float32_bool`、`cupy_cub_any_pass1/2`、`cudaDeviceSynchronize`、DtoH；**候选 profiler 因 WSL GPU 事件未采集**（代码/真机正确性证据见上）。 |
+| T07 | Gloo allreduce 公开算法选项 | **完成** | `d4efd83`、`106d09f`（B）；enum 绑定 `336c63d`（A） | 公开 `allreduce(..., stream=None, *, algorithm=RING)`；旧 6 位置参数兼容；RING/BCUBE/UNSPECIFIED(0, 非自适应)+int；NCCL 接受 RING/UNSPECIFIED、BCUBE→`NotImplementedError`。`test_gloo_algorithms.py`：2/3/4 rank、子组、9 dtype、原地、tag 透传、真实 actor 测试。候选 T07 微基准（`candidate-t07-ring-bcube.json`）：16B/4KiB BCUBE P50 低 23%–57%；1MiB 三/四 rank RING 更低（BCUBE +675%/+682%）；与基线交叉区间一致 → **不启用自动阈值**，保持显式选择+RING 默认（benchmark 数据见 §8.3、§5.4）。 |
+| T08 | Gloo reduce_scatter/reduce 临时内存 | **完成** | `336c63d`（A）；`9b417fb`（D 集成） | 新 `Workspace`（线程安全 lease、按容量复用、无清零、默认 64 MiB/4 buffer、`clear()`、`stats()`）；`xp.reduce/reduce_scatter(..., workspace=)`；`inplace=True` 零全量拷贝路径（仅 memmove 本 rank 分片，校验 recv 必须是 rank slice，默认路径输入不变）。`test_gloo_bindings_extra.py`/`test_workspace_integration.py`：reduce 1024 int32 非 root 8 次调用 **allocs=1, reuses=7, retained=4096**；交替 4 KiB/16 KiB 多 dtype、按组隔离、异常恢复、close 释放；ASan 覆盖；Linux 等长/变长 `[1,2,3]` 与 inplace（WSL 分支 21p + 94p 中覆盖；D 新增 23 项 WSL 测试通过含 Linux reduce_scatter）。算法实例每次重建（绑定 ptrs/slots/peer buffers，安全原因记录在 pyi/报告）；只复用 workspace。 |
+| T09 | NCCL scatter 去除重复拼接 | **完成** | `4c9c326`（C） | root 接受 P 片 list 或 `shape[0]==P` 连续块（`base + peer*chunk_bytes` 指针算术），grouped send/recv + 选定 stream 上 self `memcpyAsync`；非 root 仅接收、忽略 send、不分配 P×N、不调用 `cupy.concatenate`。`test_nccl_mock.py` 拦截 `concatenate` 断言 0 次/记录指针/异常时 `groupEnd` 平衡；真 GPU `default_suite` 的 list+block scatter 结果正确且 CuPy pool `used_bytes` 前后相等（无整组分配）；候选 benchmark 的所有 scatter 行有效（§8.4）。 |
+| T10 | NCCL 默认组/子组统一实现 | **完成（真多卡待验证）** | `4c9c326`（C） | 删除全局 `_world`/`_is_world` 与 `cupyx.distributed` 私有 `_store/_store_actions/_klv_utils` 依赖；默认组与子组都走同一 `NCCLCommunicatorAdapter` + 同一 8 算子数据路径；NCCL dtype/op 映射改为惰性（`common.nccl_dtype_map*`），**无 CuPy 可导入运行 Gloo**，CuPy 存在但无 NCCL 时可导入、NCCL 调用给出清晰错误（mock 测试 + Windows 无 CuPy 实测）；真实 GPU 默认组与 `[1,2]/[0,2]` 子组同套用例通过。 |
+| T11 | Gloo 通信移出 Actor 事件循环 | **完成** | `0533ab3`（D phase1）、`9b417fb`（D phase2） | `execution.SerialExecutor`：每 Gloo PG 专属有序守护线程；`RankActor` 8 算子改 `async`，Gloo 经 `pg.submit()` 真异步等待、NCCL 直接入队；`init/new_group/reinitialize` 阻塞段经 `_to_thread`（C++ 释放 GIL）；排队取消不执行、在途取消失败仍按 FIFO 完成并保活缓冲，close 先 drain。测试 `test_actor_collective_async.py` 8 项 + `test_execution.py` 24 项：同进程独立 Actor ping、心跳、延迟 peer、取消/超时/异常/关闭/重建。证据：rank1 延迟 1.2 s，rank0 心跳 **88 ticks/1.226 s**，事件循环 lag P50 5.4 ms / **P95 20.6 ms** / max 22.0 ms，5 次独立 Actor ping **0.32–0.67 ms**；overlap efficiency 基线 0.05 → 候选 **0.996–1.005**（§8.5）；16B allreduce 公开入口 P50 598.8 µs（T11 线程交接+调度约 +100–110 µs 已知成本，见 §8.5/§10）。 |
+| T12 | NCCL stream 和完成语义 | **完成（候选 profiler 待补）** | `4c9c326`（C） | 统一 stream 解析：`None`→`Stream.null`（保留兼容，文档说明），显式必须为同设备 `cupy.cuda.Stream`（TypeError/ValueError，不静默回退）；辅助 CuPy 拷贝在 `Device(device_id)` + 选定 stream 上下文内；无每调用设备同步；跟踪使用过的 stream，`close()` 前同步；无临时 P×N 数组；提供 CUDA event 依赖示例。`test_nccl_mock.py` stream 参数/无 sync/close 同步；真 GPU `stream_suite`（producer stream→event→comm→event→consumer）通过；非阻塞 stream 下全 8 算子通过；`python/examples/collective_demo.py` 已补事件依赖。候选 profiler（`profile_collective.py`）因 WSL 停止未采集。 |
+| T13 | NCCL reduce_scatter 等长约束 | **完成** | `c790551`/`d4efd83`（B 校验）+ `4c9c326`（C 接入） | 共享 `validate_counts` 对 NCCL 要求 P 项相等且 `send.size==P*count`、`recv.size==count`，非法（`[2,3,5]`/空/长度/负数/非整/总数/输出容量）在入队前 ValueError；Gloo 保持变长。mock 15 个非法用例 zero enqueue；真 GPU `default_suite` 校验合法 `[2]*P` 并拒绝不等长/inplace；WSL Gloo `[1,2,3]` 通过。 |
+| T14 | NCCL alltoall 分发与分组安全 | **完成（native 仅能力门控/mock）** | `4c9c326`（C） | 先校验两端布局，再按 `base + peer*chunk_bytes` 计算指针；grouped send/recv 按 peer 顺序；`groupStart/groupEnd` 上下文管理器保证 end 恰一次、保留原异常、部分入队失败标记 failed 并 abort（支持时），后续调用清晰 RuntimeError；支持 mode `auto|native|grouped`/env `XOSCAR_NCCL_ALLTOALL`。**CuPy 14.3 `NcclCommunicator` 无 `allToAll`**（运行时探测）；native 路径 mock 验证，真机走 grouped。真 GPU 2/3 rank 的 2-D/3-D alltoall 数据 `1000*src+10*dst+index` 全块校验通过。候选 profiler（native vs grouped）未采集。 |
+| T15 | 通信组与资源生命周期 | **完成（真多卡销毁重建待验证）** | `4c9c326`、`8c831ed`（C） | `CollectiveSession` 拥有 store/组表/代次/env 恢复/closed；`destroy_process_group(group_name=None,*,address=None)`：`None/"default"` 全量（先子组→默认→executor→workspace→context/comm→store→env），指定子组只关该组（幂等 bool）；`init_process_group` 对已销毁 actor 复用 `reinitialize`（同端口/换端口/`pg_options.master_port`），active 再 init→RuntimeError；`__pre_destroy__`/`__post_create__` 回滚；仅恢复本会话写入且仍匹配的 `COLLECTIVE_RANK_ADDRESS`。`test_group_lifecycle.py` **11 passed**（Windows 与 WSL 均过）：多组/销毁单组/默认继续/全销毁/重复/失败重试/占用端口/缺失成员超时/actor 销毁重建/4 轮 init-destroy 线程句柄计数/env 预设/参数策略；真 GPU 销毁+同端口重建通过。 |
+| T16 | Gloo C++ dtype 分发与单指针接口 | **完成** | `336c63d`（A） | 单一 `dispatchDataType` 模板替换 11 个 wrapper 的 9-case switch（含 allreduce/reduce/allgather(v)/gather/scatter/broadcast/all_to_all/send/recv/reduce_scatter）；allreduce 用 `setInput/setOutput` 单指针；未知 dtype→ValueError；枚举值不变。`test_gloo_bindings_extra.py` 全 9 dtype sweep；ASan；小包绑定开销可由 benchmark `native` 行核对（§8.4）。 |
+| T17a | allgatherv | **完成** | `336c63d`、`92c6d7d`（A）+ `d4efd83`（B PG helper） | `xp.allgatherv(..., tag=0, counts=None)` 使用 `gloo::AllgathervOptions`，`size`=本地发送数（==counts[rank]）；旧等长调用保留；长度/非负/总数/溢出/零片校验；`ProcessGroupGloo.allgatherv` 低层 helper（非顶层 API）。`test_pygloo_cross_platform.py::test_allgatherv_with_counts` WSL 通过（含 `[1,2,3]`），Windows 跳过说明（libuv 无 reduce_scatter 无关；allgatherv Windows 也通过）。 |
+| T17b | 算法枚举名 | **完成** | `336c63d`（A） | `AllreduceAlgorithm.UNSPECIFIED=0`、RING、BCUBE，保留 `SUM` 别名；不 `export_values()` 覆盖 `xp.SUM`（`xp.SUM == xp.ReduceOp.SUM`）；`common.AllReduceAlgorithmMappingGloo` 全成员；`test_gloo_bindings_extra.py` 覆盖 Python 枚举/pybind/模块符号/T07 透传。 |
+| T17c | 位运算 | **完成** | `336c63d`（A） | 整数 dtype 的 BAND/BOR/BXOR 在 reduce/allreduce（`if constexpr` 自定义 Reducer）与 Linux reduce_scatter（`gloo::ReductionFunction<T>(CUSTOM,...)`）实现；浮点/UNUSED 清晰报错；NCCL 不支持拒绝。测试按 signed/unsigned int8/32/64 与 NumPy 对照 + 浮点错误 + UNUSED。 |
+| T17d | 能力矩阵 | **完成** | `d4efd83`（B）+ `4c9c326`（C） | `core.py` 模块 docstring + `collective.rst` 能力矩阵：9 dtype、Gloo 7 ops、NCCL 4 ops、complex/bool/float128 不支持、alltoall 无复数、Gloo scatter list only、NCCL 等长 reduce_scatter、tag/stream 归属、inplace 归属、原生 alltoall 能力探测。与实际映射/测试一致。 |
+| T17e | 签名与入口一致 + 示例/文档 | **完成** | `92c6d7d`（A pyi）、`d4efd83`（B core/__init__/docs）、`f6621b5`、`492242f`（E/lead 示例+文档补全） | `xoscar_pygloo.pyi` 全量更新（scatter list、counts、Workspace、inplace、GIL、release_gil、bytes、Linux 限制、tag/root/完成语义）；公开签名/存根/`__init__` 导出/文档一致；`collective.rst` 追加 5 节（生命周期/off-loop/CUDA stream/workspace/NCCL 数据路径）；`collective_demo.py` 补 producer→event→comm→event→consumer 依赖；`test_argument_policy.py`：旧位置调用全通过、错误参数（NCCL 非零 tag、Gloo stream、NCCL inplace/BCUBE、未知组、group_name None/invalid）在候选严格报错。 |
+| T18 | 入口与 ActorRef 获取开销 | **完成（保留有界本地缓存）** | `9b417fb`（D） | 全公共入口走 `_get_rank_actor_ref()`（单次 env 读取 + 规范化/校验 + 查找）；有界 LRU(8) 本地-only `LocalActorRef` 缓存，key `(pid, loop 身份, context 身份, address, session generation)`，仅当本进程有存活 RankActor generation token 时启用；`_initialize`/`_full_teardown`/actor 销毁/reinit 失效；fork/closed-loop/context/非本地 ref/monkeypatch 绕过。`test_entry_cache.py` 11 passed：命中、销毁+同/新端口重建、loop/context 变更、stale generation、closed loop、pid、LRU、bypass。收益（cache-hot vs 清空缓存）：P50 降 0–14.2%（均值≈8%），配对中位 6.2–66.2 µs；基线 T18（`baseline-t18-entry-layering.json`）的“父进程→本地 actor_ref 0.41 ms/public 1.86 ms”实为**跨进程 RPC**（数组反序列化为只读，候选 T04 校验正确拒绝，故不可作为本地入口基线；本地实测见 `notes/evidence-async.md`：env 0.2 µs、本地 actor_ref 1.4–2.2 µs、本地 public 16B 基线 ~358 µs vs 缓存后 ~340 µs）。 |
+| T19 | 测试、CI 与多 GPU 覆盖 | **完成（真多卡/旧 test_nccl 真机复测/WSL 集成全量待补）** | `5fc1138`、`f6621b5`（E）、`d8c0792`（C）、`9b417fb`（D） | 交叉平台 helper/TCPStore store/动态端口/超时清理；`test_core.py` Windows 2/2 通过；`test_pygloo_cross_platform.py`；`test_argument_policy.py`；CI `-m "cuda or nixl"` 收集 4 个 cuda 测试（`test_argument_policy` NCCL、`test_nccl.py::test_collective`、`test_nccl_gpu` 2 项）；`test_nccl_gpu` 单 GPU 需 NCCL≥2.32，gpu-t4 的 NCCL 2.22.3 或双 GPU 条件运行；`CI/test_free_threading.py` 加 helper 检查。**Windows 最终：274 passed / 18 skipped / 4 deselected / 1 xpassed（129.5 s）**；各分支 WSL 结果与事故见 §8.2。 |
+| T20 | 可复现 benchmark 与回归报告 | **完成（Windows 基线+候选、256MiB、overlap、T07、T08/T11/T18；Linux/NCCL 候选未跑）** | `24c871c`、`191a347`、`1b3bc67`（E）+ 候选结果提交（integration） | `benchmark_collective.py`（3 层/7 算子/2·3·4·8 rank/16B–256MiB/P50·P95·带宽·per-rank·慢 rank·分配·actor ping·overlap/CUDA event/正确性）、`compare_collective.py`、`profile_collective.py`、`README.md`、`results/` 基线+candidate+delta+repro JSON；报告 §4 基线、§8.3–§8.5 候选；T06/T09/T12/T14 profiler 候选因 WSL 停止未采集（基线 CUPTI + 真机 pool/位模式/stream 测试为准，明确列为残余）。 |
+
 
 ## 3. T19 — 测试基础设施、跨平台覆盖与 CI
 
@@ -571,6 +587,8 @@ allreduce，100 次，单位 ms 除注明外）：
 
 ## 7. 局限、未完成项与给 lead 的候选运行清单
 
+> **lead 注**：本节是 tests-bench 在基线阶段写下的局限与待办；候选最终验证、已解决/未解决项见 §8 与 §10。
+
 **局限**
 
 * 单 GPU：NCCL 仅 2/3 rank **单卡模拟**（NCCL 2.32.7 多 rank-on-one-GPU）；真双卡/三卡子组、`[1,2]`/`[0,2]`
@@ -611,3 +629,222 @@ PYTHONPATH=<integration>/python /mnt/d/venvs/xoscar-wsl/bin/python python/benchm
 **本分支提交**：`5fc1138`（测试基础设施/跨平台测试/CI markers）、`24c871c`（benchmark harness）、
 `f6621b5`（T17e `test_argument_policy.py`、示例/文档、lint）、`191a347`（基线结果 JSON、profiler 脚本、benchmark README、本报告）。
 基线复现脚本与原始输出在共享目录 `D:\workspace\xoscar-wt\notes\baseline\`（不进 git），汇总见 `notes/evidence-tests-bench.md`。
+
+## 8. 候选（`collective/integration`）最终验证结果
+
+> 时间：2026-12-18 00:00–01:10（Asia/Shanghai）。集成分支 = A+B+C+D+E 合并后的
+> `collective/integration`（报告与结果提交前 tip `492242f`；代码测试在 `9b417fb` 工作树上完成，
+> 之后仅 `492242f` 的文档/示例与结果 JSON 改动，无逻辑变化）。
+> 重建记录：Windows 集成 worktree 由 `D:\venvs\xoscar-dev`（Python 3.12.10）+ MSVC 14.44 + CMake 4.5.1
+> `setup.py build_ext --inplace` 构建，加载
+> `D:\workspace\xoscar-wt\integration\python\xoscar\collective\xoscar_pygloo.cp312-win_amd64.pyd`（A 的 C++ 修改后重建）；
+> 其它 Cython 扩展与 `uv.dll` 同步重建；WSL 集成 worktree 也由 `/mnt/d/venvs/xoscar-wsl` 重建成功
+> （6 个 `.so`，含 `xoscar_pygloo.cpython-312-x86_64-linux-gnu.so`），之后 WSL VM 事故，未再重建/运行。
+
+### 8.1 Windows 原生最终测试（libuv + TCPStore，无 CuPy/NCCL）
+
+命令（cwd=`D:\workspace\xoscar-wt\integration`, `PYTHONPATH=<...>\integration\python`）：
+
+```powershell
+python -m pytest python\xoscar\collective\tests -m "not cuda" -q -rs -rxX --timeout=180
+```
+
+结果：**274 passed, 18 skipped, 4 deselected, 1 xpassed, 0 failed in 129.53s**
+（`notes/t11-phase2-windows-suite.log`；lead 最终复跑 `notes/integration-final-windows-tests.log`）。
+相对基线 27p/17s/1d 的增量包括：验证层 87、Gloo 绑定/算法/位运算/ASAN 用例、NCCL mock 46、
+生命周期 11、执行器 24+8、entry cache 11、workspace 4、跨平台 Gloo、参数策略与 Linux 专属 skip。
+
+* `test_core.py`（3-rank actor pool，8 算子，Linux-only reduce_scatter 守卫）：**Windows 2/2 passed**
+  （基线为 `@require_unix` skipped）；`test_pygloo_cross_platform.py` 全部 Windows 可运行项通过，
+  T01 guard 用例 xfail→**xpass**（1 xpassed）。
+* 4 个 `cuda` 标记测试在 `-m "cuda"` 下被收集（`--collect-only`: 4/297）：
+  `test_argument_policy.py::test_nccl_public_argument_policy`、`test_nccl.py::test_collective`、
+  `test_nccl_gpu.py::test_nccl_gpu_2rank_default_eight_ops_stream_and_reinit`、
+  `test_nccl_gpu.py::test_nccl_gpu_3rank_subgroups_overlap_and_recreate`。
+  它们在本机 Windows 无 CuPy 时按运行时能力 skip（不是无条件 skip）；CI `-m "cuda or nixl"` 会选中它们。
+  `test_nccl_gpu` 需 ≥2 可见 GPU，或单 GPU + NCCL `get_version()>=23200`（`NCCL_MULTI_RANK_GPU_ENABLE`；
+  gpu-t4 的 NCCL 2.22.3 单 GPU 下会带原因 skip；双 GPU runner 会用 `device_id=rank` 真多卡路径）。
+* `test_nccl_mock.py`/`test_nccl_gpu.py` 的 CPU mock 部分无需 CuPy 安装即可运行（36→46 tests）；
+  Windows venv 无 CuPy 下 `import xoscar.collective` 与 Gloo 正常。
+
+### 8.2 Linux/WSL 与真实 NCCL 证据（事故前；诚实列出边界）
+
+**WSL 环境**：Ubuntu 24.04（WSL2，8 vCPU，11 GB RAM），`/mnt/d/venvs/xoscar-wsl`（Python 3.12.16，
+CuPy 14.3.0 / cupy-cuda13x，NCCL 2.32.7，CUDA toolkit 13.5.1，pytest 9.2.0）；Gloo TCP 传输；
+单 RTX 4070 Ti SUPER 16 GB 直通 WSL。详见 `notes/gpu-env.md`。
+
+各分支在事故前的 WSL/TCP 结果（均为各分支自己的 worktree + 重建扩展）：
+
+| 分支 | WSL/TCP 结果 | 备注 |
+|---|---|---|
+| A `gloo-bindings` | `test_gloo_bindings_extra.py` 21 passed + TCPStore 子集 4/4；`test_gloo_gil.py` **14 passed**（含 reduce_scatter）；原有 Gloo 套件 42 passed / 2 failed | 2 failed 均为 `test_rendezvous.py::test_tcp_store_receives_delayed_key[wait/get]`：WSL 负载下 spawn 子进程 import 需 9.5–14 s > 测试固定 `ready.wait(10)`（gpu-env/lead 已在静默单测复现为环境慢，不是回归） |
+| B `validation-and-gloo-api` | `test_validation.py` + `test_gloo_algorithms.py` **94 passed**；public actor allreduce 测试 1 passed；collective 目录（排除 test_rendezvous 环境问题）**125 passed** | 含 Linux 变长 reduce_scatter `[1,2,3]` 与 inplace |
+| C `nccl-and-lifecycle` | 全 non-cuda collective **101 passed, 3 deselected**（226.65 s）；`test_group_lifecycle` 11 passed；mock 35 passed + 缺失成员超时项通过 | 该分支全量运行（A/B/E 尚未合入） |
+| E `tests-ci-benchmarks` | 2 failed / 51 passed / 2 skipped / 2 deselected / 1 xfailed | 2 failed 仍为上述 delayed-key 环境超时；`test_core` 2/2、FileStore 10/10、tcp_store 10/10、threading 8/8、cross_platform 8p/1s/1xf |
+| D phase2（在 integration 上） | 新增 23 项（T11/T08/T18）**23 passed**（129.3 s），含 Linux-only reduce_scatter/default/inplace | 随后全量 WSL 套件运行中 VM GPU 锁卡死，被中止，结果作废 |
+
+**真实 NCCL（单物理 GPU 多 rank 模拟）**：环境 `NCCL_MULTI_RANK_GPU_ENABLE=1`（NCCL 2.32.7；
+全部 rank `Device(0)`；`CUDA_VISIBLE_DEVICES=0,0` 在该 WSL 不可用；无该 env 时 NCCL 报
+`NCCL_ERROR_INVALID_USAGE` 并快速失败）。所有 rank 经真实 `RankActor`/`CollectiveSession`/public API。
+
+* `pytest xoscar/collective/tests/test_nccl_gpu.py -q --timeout=600 -rs` → **2 passed in 41.66 s**
+  （`8c831ed` 时）：① 2-rank 默认组 8 算子（allreduce 分离/原地、reduce 非零 root+非 root 忽略/None、
+  allgather、gather、broadcast 位模式含 `-0.0`/NaN 载荷与 pool 零分配、scatter list+block 零分配、
+  reduce_scatter 等长+非法拒绝、alltoall 2D/3D）+ 非阻塞 stream CUDA event 链 + 全销毁同端口重建；
+  ② 3-rank 默认 8 算子 + 子组 `[1,2]`、`[0,2]`（非前缀/乱序全局编号）+ 重叠子组 + 非成员隔离 +
+  非零 root 广播 + 销毁单子组/默认继续/同成员重建。
+* 之后按 T19 调整了测试的设备选择/能力门控（commit `d8c0792`）：**2-rank 用例在重构后通过 1 次**；
+  **3-rank 用例重构后的复跑在启动前被 WSL GPU 锁卡住，未完成**；`test_nccl.py::test_collective`
+  （去掉无条件 skip、动态端口、事件依赖 stream、运行时 gating）**在真实 GPU 上尚未执行过**，
+  只做了 Windows collection 检查。这两项明确列为“已实现待真机复测”。
+* gpu-env 的独立 `NcclCommunicator` 探针（`notes/nccl_single_gpu_probe.py`）：2/3 rank 的
+  allreduce/broadcast/allgather/reduceScatter/send-recv/alltoall/grouped allreduce 全 PASS，
+  初始化 0.6–1.5 s；3 rank 峰值显存 8167 MiB / 16376 MiB + Windows 桌面占用 3.5 GB。
+* 候选 NCCL benchmark 与 profiler 未运行（需要 WSL GPU；用户要求不再启动 VM）。
+
+**WSL 事故与恢复**：在 C 的 3-rank GPU 测试与 D 的 integration `-m "not cuda"` 全量套件并发运行时
+（后者 collection 会 import CuPy → 打开 `/dev/dxg`），WSL 内核 adapter lock
+（`dxgglobal_acquire_process_adapter_lock`）被卡死：多个进程 D 状态，`nvidia-smi`/`wsl --shutdown`/
+`wsl --list` 全部挂起，`vmmemWSL` 空转，主机一度卡顿。lead 在征得/收到用户“不要启动 VM”的要求后，
+最终硬停 WSL VM 并恢复主机（`vmmemWSL`/`vmwp` 消失，仅 `wslservice` 保留），**之后未再运行任何
+WSL 命令**。教训记录：WSL GPU 上 CuPy import 与 NCCL 多 rank 测试不可并发；后续应在独立 GPU runner
+上串行运行（测试 helper 已可运行时 skip/门控）。WSL 的 ext4 侧数据（`/mnt/d`）未受损，各 worktree 仍可读。
+
+### 8.3 Windows 候选 benchmark（full sweep）与基线对比
+
+命令与产物（`python/benchmarks/results/`）：
+
+```powershell
+python python\benchmarks\benchmark_collective.py --full --label candidate-windows-libuv `
+  --json python\benchmarks\results\candidate-windows-libuv.json `
+  --compare-to python\benchmarks\results\baseline-windows-libuv.json `
+  --markdown python\benchmarks\results\delta-windows-libuv.md
+```
+
+* 候选：**417 rows, 0 errors, 417 valid, 87 skipped**（skipped：Windows 无 Gloo reduce_scatter 60 条 +
+  8-rank 16MiB/256MiB 安全 guard 预算等；均记录原因）；基线 357 rows（38 条 pg/api scatter 因 T01
+  `valid:false`，被排除在 delta 外）。候选全部 38 条 pg/api scatter 行 `valid:true`（T01 修复后的合法数据）。
+* 相对基线（同一 plan，交替/安静环境单次全量；`candidate-windows-libuv.compare.json`）：
+  `improvement 146 / regression 81 / same 92 / new-in-candidate 60 / baseline-invalid 38`。
+  中位 P50 变化约 −5%…+10%，大量 <1 ms 行受 Windows 调度/长尾抖动（单点 ±0.1–0.3 ms 即 ±30–100%）。
+* **异常值复核**：全量 sweep 的两次运行各出现一处明显离群——第一次 `api` 8-rank allreduce 全部
+  20–70 ms（其余层正常），第二次 `broadcast 2×1 MiB` 三层 12–14 ms & `native scatter 2×1 MiB` 8 ms。
+  立即复测（`--ops broadcast,scatter --ranks 2,4 --sizes 1MiB,4KiB --layers api,pg,native --repeats 20 --warmup 4`）：
+  broadcast 2×1MiB **pg 0.341 / native 0.267 / api 0.587 ms**；native scatter 2×1MiB **0.347 ms**；
+  `--ops allreduce --ranks 8 ...` 复测 **api 1.47–4.32 ms**（pg 1.18–4.02 ms）。故将这两处归为共享主机的
+  瞬时长尾（首次全量运行紧接 WSL 事故恢复），不当作结构性回退；报告以第二次全量 + 复测为准，并把原始
+  JSON 全部保留。少量 <1 ms 的 ±30–50% 差异属噪声范围，不作显著结论。
+* 有意义的变化：scatter 修复后 pg/api scatter 从“无有效基线”变为全部有效；alltoall/allgather/reduce
+  多为改善（如 api alltoall 2×1MiB −90%、native reduce 2×1MiB −88%、native allreduce 8×16B −57%）。
+  公开入口在极小包上比 `pg` 多约 0.3–0.5 ms（actor 调用+executor 交接），大中型消息差异 <10%；
+  见 §8.5 的分层与 T11 成本。
+* 256 MiB（ranks=2，`candidate-windows-libuv-256MiB.json` + `delta-windows-libuv-256MiB.md`）：
+  **15 rows, 0 errors, 15 valid**；`improvement 7 / same 7 / regression 1`。
+  native broadcast 150.7 ms（基线 184.6，−18%）、allgather 311.4（−23.5%）、alltoall 157.5（−17.5%）、
+  allreduce 2034.9 ms（−3.6%）、reduce 2194.8 ms（+3.3%）；pg reduce +13.5%（1889.7→2145.0 ms，单点长尾）。
+* Linux TCP 候选：未跑（WSL 停止）；基线 `baseline-linux-tcp.json` 417 rows 保留（基线 417 valid，
+  38 scatter 无效）用于后续在健康 Linux 主机复跑 `--compare-to`。
+
+### 8.4 T06/T09/T12/T14 的 profiler / 分配证据现状
+
+* 基线 CUPTI（`notes/profiler_trace.json`，torch.profiler + CuPy 14.3，WSL）：捕获
+  `cupy_not_equal__float32_float32_bool`、`cupy_cub_any_pass1/2`、`cudaDeviceSynchronize`、
+  `Memcpy DtoH` 等 broadcast 全量比较路径；`profile_collective.py` 已把这些分类为 `compare_any`/`d2h`/`sync`。
+* 候选：**profiler JSON 未采集**（需 WSL GPU；按用户要求停止）。已有替代证据：真 GPU 测试中
+  broadcast 位模式保持 & CuPy pool `used_bytes` 无增长；scatter list/block 前后 pool `used_bytes` 相等
+  （非 root 无 P×N 临时分配）；`test_nccl_mock.py` 断言 `cupy.concatenate` 0 次、broadcast 单次调用无
+  compare/copy、groupStart/groupEnd 平衡；stream/event 链真实 GPU 通过。**待补**：在健康 GPU 上运行
+  `python/benchmarks/profile_collective.py --ops broadcast,scatter,alltoall,allreduce --ranks 2 --size 4MiB ...`
+  核对 `t06_no_compare_any/t06_no_d2h/t09_nonroot_pool_total_delta_bytes/t12_no_extra_sync_or_d2h/t14_path`。
+* T14 native alltoall：CuPy 14.3 `NcclCommunicator` 无 native 方法（运行时能力探测为 False），真机只走
+  grouped send/recv；native 分支仅 mock 覆盖（env/mode 可强制）。因此“native vs grouped 延迟比较”**无法在
+  当前环境实测**，按运行时能力选择、保留 grouped 回退。
+
+### 8.5 T08/T11/T18 候选专项数据（Windows）
+
+来自 `notes/baseline/t11-phase2-windows.{json,log}`、`notes/evidence-async.md`：
+
+* **T08**：`reduce` 1024×int32 非 root：1 次后 `allocs=1,reuses=0,releases=1,retained=peak_allocated=4096,buffers=1`；
+  8 次后 `allocs=1,reuses=7,releases=8,retained=4096`；root 0 次分配；`send_unchanged=true`、root 结果正确、
+  非 root recv 未动。交替 4 KiB/16 KiB × 4 dtype 稳态 allocs 稳定、reuses 增长；close 后 retained=0/buffers=0。
+  Linux reduce_scatter default+inplace 由 A/B/D 的 WSL 测试覆盖（事故前）。
+* **T11**：rank1 延迟 1.2 s，rank0 在公开 `allreduce` 期间：心跳 **88 ticks / 1.226 s**，事件循环 lag
+  P50 5.4 ms / P95 20.6 ms / max 22.0 ms；期间 5 次同进程独立 Actor ping **0.32–0.67 ms**；结果 3 正确。
+  16 B allreduce rank0 P50：public 598.8 µs、actor_direct 587.3、pg_direct 437.7、native 357.3
+  → 缓存命中入口 +11.5 µs；executor+校验相对 PG-direct 约 +150 µs（相对 Phase-1 基线的 ~40 µs，
+  线程交接/唤醒约 +100–110 µs，单次带噪运行）。
+  行为测试：排队的取消不执行（submitted 3 / completed 1 / cancelled 2 / queued_cancelled 1 /
+  running_cancelled 1 / pending 0，FIFO 保持）；`wait_for` 超时后恢复；executor 异常后恢复；
+  in-flight 时 PG close 超时保留 context/workspace 并可重试；运行中取消后完整 destroy + reinit。
+  重叠：`--mode overlap`（allreduce 64 KiB，delay 300 ms，compute ~73–77 ms，5 rounds）：
+  pg 2/4 rank efficiency **0.998/0.998**，native 2/4 **1.005/0.996**（基线 0.057/0.062、−0.002/0.050），
+  候选 `candidate-windows-libuv-overlap.json` + `delta-windows-libuv-overlap.md`。
+* **T18**：缓存保留（有界 LRU 8，仅本地、带 session generation 失效）。cache-hot vs 每次清空缓存：
+  8 个 rank/op/size 格全部改善，P50 降 0–14.2%（均值≈8%），配对中位 6.2–66.2 µs，正收益比例 0.53–0.63
+  （如 rank0 allreduce 16B 634.0→582.7 µs，paired 21.9 µs；allgather 4KiB 545.6→484.7，paired 57.7 µs）。
+  命中验证（2 次公开调用→1 次 actor_ref 查找）；失效覆盖见 §2 T18。基线 T18 分层脚本的“父进程→RankActor”
+  实为 RPC 路径（不可作为本地入口基线），本地分层由 Phase-1 微基准给出：env 0.2 µs、本地 actor_ref
+  1.4–2.2 µs、本地 wrapper 3–4.9 µs、fresh entry 5.8–6.9 µs、cached entry 2.9–3.7 µs；公共 16B P50
+  基线 358 µs → 候选 599 µs 的差值包含 T11 线程交接成本与校验（见上），缓存收益是其中一部分。
+
+### 8.6 T17e 文档/示例候选改动
+
+* `doc/source/user_guide/collective.rst` 由 219 行扩到 386 行：新增“Groups, ownership and teardown (T15)”、
+  “Gloo off-loop execution, ordering and cancellation (T11)”、“Streams, CUDA events and completion (T12)”、
+  “Scratch workspace and in-place reduce_scatter (T08)”、“NCCL data path notes (T05/T06/T09/T10/T13/T14)” 五节；
+  说明 `destroy_process_group`、`init_process_group(*, pg_options, timeout)`、`COLLECTIVE_TIMEOUT`、
+  `COLLECTIVE_RANK_ADDRESS` 恢复规则、CUDA event 示例、取消语义、workspace/inplace 别名条件、native alltoall
+  能力探测、单 GPU 多 rank 配方及 CI gating。
+* `python/examples/collective_demo.py`：NCCL 示例补 producer→CUDA event→comm stream 依赖（并在同一 stream 上
+  顺序入队 broadcast；记录 event 后再读回），符合 T12 完成语义。
+* `python/benchmarks/results/repro/`：T01/T03/T04/T07 的基线/候选原始 JSON（含 T07 343 KB 采样）。
+
+## 9. 分支拆分、合并顺序与 PR 栈
+
+本任务按主题拆为 5 个功能分支、独立 worktree 并行开发，均基于 `origin/main` = `08f5771`；
+最终合并进 `collective/integration`（未改 upstream main）。worktree 保留在 `D:\workspace\xoscar-wt\`：
+
+| 分支 / worktree | 主题 | 提交（从旧到新） | 任务 |
+|---|---|---|---|
+| A `collective/gloo-bindings` / `gloo-bindings` | Gloo C++ 绑定正确性、GIL、dtype 分发、workspace、allgatherv、enum | `336c63d` `94cc5ff` `92c6d7d` `b7dc98d` `89f5e8f` | T01/T02/T03/T08(C++)/T16/T17a-c/T17e(pyi) |
+| B `collective/validation-and-gloo-api` / `validation` | 共享校验层 + Gloo 接入 + 公开 allreduce algorithm + 能力矩阵/文档 | `c790551` `d4efd83` `7cee0ef` `106d09f` | T04/T07/T17d/T17e |
+| C `collective/nccl-and-lifecycle` / `nccl-core` | Session/Store/组身份/代次/销毁重建 + 统一 NCCL 数据路径 + CPU mock/GPU 测试 | `a1c649d` `4c9c326` `8c831ed` `d8c0792` | T05/T06/T09/T10/T12-T15/T19(NCCL) |
+| D `collective/async-executor-workspace` / `async` | 有序 executor（phase1）+ integration 上的 Gloo off-loop/Workspace/inplace/入口缓存（phase2） | `0533ab3` + integration `9b417fb` | T08/T11/T18 |
+| E `collective/tests-ci-benchmarks` / `tests-bench` | 跨平台测试基础设施、CI、benchmark/profile 工具、基线数据与报告骨架、示例 | `5fc1138` `24c871c` `f6621b5` `191a347` `1b3bc67` | T19/T20/T17e |
+| I `collective/integration` / `integration` | 合并与最终验证 | 合并点 `d2b48e9`(A) → `69fb103`(B) → `bc467fb`(C) → `cb46354`(E) → `8e988ec`(D1) → `3238da7`(C T19) → `9b417fb`(D2) → `492242f`(docs) → 本报告/results 提交 | 全部 |
+
+**PR 拆分建议（栈式，每个 PR 只含自己的主题 diff）**：见下节/交付摘要；lead 会在 push 前创建对应
+`collective/pr-01-...` … `collective/pr-05-...` 快照分支（PR 基分支依次为 main、pr-01、pr-02、pr-03、pr-04），
+并把 PR 链接补到交接交付摘要；若只保留分支，按上表合并顺序 `A → B → C → D → E` 即可得到 integration。
+
+## 10. 最终签收清单
+
+| 项 | 状态 | 说明/证据 |
+|---|---|---|
+| T01–T20 均有提交与回归证据；T17a–e 逐项列出 | ✅（T05/T10/T12/T14 真多卡；候选 profile；候选 Linux 全量；旧 test_nccl 真机复测见下行） | §2 表；T17 五行独立 |
+| 从待交付提交重建，记录实际加载扩展路径 | ✅ Windows 集成；WSL 集成构建成功 | §8 开头；pyd/`.so` 路径；之后仅文档/结果改动 |
+| 签名、绑定、存根、文档、旧位置调用兼容 | ✅ | `test_argument_policy.py`、`test_validation.py::test_public_*`、`test_gloo_bindings_extra` pyi/enum 测试；§8.6 |
+| CPU / Windows / Linux / 模拟 / 多卡分开报告 | ✅ / 部分 | Windows 274p；WSL 分支级（§8.2）；mock 46；NCCL 真机仅单物理 GPU 2/3-rank 模拟，真多卡**未验证** |
+| 无悬挂任务/线程/端口/失效引用 | ✅（已覆盖范围） | T15 生命周期 11 项（重复 init/destroy，线程/句柄/端口复用，失败回滚，env 恢复）；T11 取消/关闭/重建；T18 失效；`pg.close(timeout)` 超时边界与 `session` RLock 跨 `connectFullMesh` 的残余风险记录于 §8.5/evidence-async |
+| 性能：基线/候选原始记录、命令、复现脚本、适用条件 | ✅ Windows；Linux/NCCL 候选未跑 | §4 基线；§8.3–§8.5 候选；`python/benchmarks/results/` + `README.md`；T07 不启用自动阈值；T11 小包 +~100–150 µs 已知成本与 `pg` 直调回退路径 |
+
+**明确未完成/未验证项（不在总表勾为完成）**：
+
+1. **真多卡（≥2 物理 GPU）**：NCCL 真机只做了单物理 GPU 2/3-rank 模拟（组身份/数据路径/stream/生命周期）；
+   多 GPU 拓扑/带宽、`device_id=rank` 的多卡路径与 3 卡子组未在本机验证（测试已支持按设备数启用，
+   单 GPU+NCCL<2.32 时带原因 skip）。
+2. **集成候选 WSL/Linux 全量套件**、Linux candidate benchmark、跨机测试：WSL VM/GPU 事故后按用户要求停止，
+   未完成；仅各分支 WSL 结果（§8.2）与集成 WSL 构建成功。
+3. **T06/T09/T12/T14 候选 profiler（CUPTI）**：基线有真实 CUPTI 证据，候选仅有真机正确性/pool 零分配/
+   mock 断言/stream 事件测试；`profile_collective.py` 已就绪，需健康 GPU 串行跑一次补齐。
+4. **`test_nccl.py::test_collective` 重构后真机复测**：无条件 skip 已移除、动态端口/设备选择/事件依赖已改、
+   运行时 gating 已加；受 WSL 事故影响未在 GPU 上执行过（Windows collection 检查通过），不计通过。
+5. **`test_nccl_gpu.py` 3-rank 用例重构后复测**：重构前 2 项（含 3-rank 子组全套）通过；重构后 2-rank 通过、
+   3-rank 在启动前被 WSL GPU 锁卡住未完成。
+6. **候选 free-threaded（3.14t）重建/测试**：基线 3.14t WSL 构建 + 2-rank Gloo 冒烟通过；候选未重建
+   （CI 已有 `Python 3.14t` job + `CI/test_free_threading.py` helper 检查）。
+7. **NCCL native alltoall 真机对比**：CuPy 14.3 无此 binding，native 路径仅 mock 验证；真机走 grouped 回退。
+8. 256 MiB 仅 2 ranks；8 ranks 到 16 MiB；256 MiB scatter 因基线 guard 预算跳过；`pg close(timeout)` 在途
+   超时、`session.create_subgroup` RLock 跨 connectFullMesh 属已记录残余风险。
+9. **WSL 事故教训**：不要在 WSL 上并发 CuPy import + NCCL 多 rank 测试；本报告保留事故记录以便复现者规避。
+

@@ -1,0 +1,2036 @@
+{
+  "schema": "xoscar-collective-benchmark/v1",
+  "meta": {
+    "schema": "xoscar-collective-benchmark/v1",
+    "label": "candidate-windows-libuv-256MiB",
+    "created_at_utc": "2026-12-17T17:00:47.810615+00:00",
+    "argv": [
+      "python\\benchmarks\\benchmark_collective.py",
+      "--ops",
+      "allreduce,allgather,alltoall,broadcast,reduce,scatter,reduce_scatter",
+      "--ranks",
+      "2",
+      "--sizes",
+      "256MiB",
+      "--layers",
+      "pg,native,api",
+      "--repeats",
+      "3",
+      "--warmup",
+      "1",
+      "--label",
+      "candidate-windows-libuv-256MiB",
+      "--json",
+      "python\\benchmarks\\results\\candidate-windows-libuv-256MiB.json",
+      "--compare-to",
+      "python\\benchmarks\\results\\baseline-windows-libuv-256MiB.json",
+      "--markdown",
+      "python\\benchmarks\\results\\delta-windows-libuv-256MiB.md"
+    ],
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "python_executable": "D:\\venvs\\xoscar-dev\\Scripts\\python.exe",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "cpu_count": 16,
+    "hostname": "DESKTOP-VO3E0Q9",
+    "pid": 26116,
+    "dtype": "float32",
+    "backend": "gloo",
+    "transport": "uv",
+    "algorithm": "ring",
+    "env": {
+      "NCCL_MULTI_RANK_GPU_ENABLE": null,
+      "CUDA_VISIBLE_DEVICES": null,
+      "NCCL_DEBUG": null,
+      "OMP_NUM_THREADS": null,
+      "COLLECTIVE_MASTER_IP": null,
+      "COLLECTIVE_MASTER_PORT": null,
+      "COLLECTIVE_RANK_ADDRESS": null
+    },
+    "xoscar_file": "D:\\workspace\\xoscar-wt\\integration\\python\\xoscar\\__init__.py",
+    "xoscar_version": "0.12.7+31.g492242f",
+    "repo_root": "D:\\workspace\\xoscar-wt\\integration",
+    "commit": "492242f4174144d55b723c9e6286c712de782796",
+    "branch": "collective/integration",
+    "git_dirty": true,
+    "git_status_lines": 3,
+    "xoscar_pygloo_file": "D:\\workspace\\xoscar-wt\\integration\\python\\xoscar\\collective\\xoscar_pygloo.cp312-win_amd64.pyd",
+    "gloo_transport": "uv",
+    "cupy_version": null,
+    "gpu_count": 0,
+    "nccl_version": null,
+    "plan": {
+      "ops": [
+        "allreduce",
+        "allgather",
+        "alltoall",
+        "broadcast",
+        "reduce",
+        "scatter",
+        "reduce_scatter"
+      ],
+      "ranks": [
+        2
+      ],
+      "sizes": [
+        268435456
+      ],
+      "layers": [
+        "pg",
+        "native",
+        "api"
+      ],
+      "backend": "gloo",
+      "dtype": "float32",
+      "algorithm": "ring",
+      "repeats": 3,
+      "warmup": 1,
+      "mode": "sweep",
+      "timeout": 240.0,
+      "device_id": 0,
+      "scatter_guard_budget_mb": 768.0,
+      "nccl_max_ranks": 3,
+      "nccl_max_bytes": 16777216,
+      "overlap_size_bytes": 65536,
+      "overlap_rounds": 5,
+      "overlap_delay_ms": 300.0,
+      "overlap_compute_iterations": 1000000,
+      "seed": 0,
+      "full": false
+    },
+    "notes": [],
+    "groups": [
+      {
+        "group": {
+          "layer": "pg",
+          "ranks": 2
+        },
+        "init": {
+          "init_ms_max": 1382.1799000002102,
+          "init_ms_per_rank": [
+            1382.1799000002102,
+            1378.866399999879
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {}
+      },
+      {
+        "group": {
+          "layer": "native",
+          "ranks": 2
+        },
+        "init": {
+          "init_ms_max": 535.1482999999462,
+          "init_ms_per_rank": [
+            526.2133999999605,
+            535.1482999999462
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {}
+      },
+      {
+        "group": {
+          "layer": "api",
+          "ranks": 2
+        },
+        "init": {
+          "init_ms_max": 117.19369999991613,
+          "init_ms_per_rank": [
+            117.19369999991613,
+            107.37519999997858
+          ],
+          "setup_ms_max": 1144.8321999998825,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {
+          "supports_destroy_process_group": true,
+          "actor_ref_acquire_ms": {
+            "p50_ms": 0.56185,
+            "p95_ms": 0.8488749999999999,
+            "mean_ms": 0.5527325000000001,
+            "min_ms": 0.2857,
+            "max_ms": 0.8699
+          },
+          "actor_ping_ms": {
+            "p50_ms": 0.54895,
+            "p95_ms": 0.8230349999999997,
+            "mean_ms": 0.5628675000000001,
+            "min_ms": 0.2903,
+            "max_ms": 1.0024
+          },
+          "actor_ping_definition": "actor_ref(RankActor) acquire + await rank() RPC from the rank driver process",
+          "has_destroy_process_group": true
+        }
+      }
+    ],
+    "overlap": [],
+    "actor_ping_ms": [
+      {
+        "p50_ms": 0.54895,
+        "p95_ms": 0.8230349999999997,
+        "mean_ms": 0.5628675000000001,
+        "min_ms": 0.2903,
+        "max_ms": 1.0024
+      }
+    ]
+  },
+  "results": [
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allreduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": "ring",
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 1382.1799000002102,
+      "setup_ms": null,
+      "total_init_ms": 1382.1799000002102,
+      "init_ms_per_rank": [
+        1382.1799000002102,
+        1378.866399999879
+      ],
+      "samples_ms": [
+        [
+          1980.9275,
+          1966.3449
+        ],
+        [
+          2135.5832,
+          2165.2886
+        ],
+        [
+          2074.7845,
+          2076.1764
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        1980.9275,
+        2165.2886,
+        2076.1764
+      ],
+      "summary": {
+        "p50_ms": 2076.1764,
+        "p95_ms": 2156.37738,
+        "mean_ms": 2074.130833333333,
+        "min_ms": 1980.9275,
+        "max_ms": 2165.2886,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 2076.1764,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2074.7845,
+            "p95_ms": 2129.50333,
+            "mean_ms": 2063.765066666667
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2076.1764,
+            "p95_ms": 2156.37738,
+            "mean_ms": 2069.2699666666667
+          }
+        ],
+        "bandwidth_gbps": 0.25858636674610114,
+        "bandwidth_gbps_per_rank": 0.12929318337305057,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 2111,
+        "rss_delta_bytes_max": 12288
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allgather",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 536870912,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (receive buffer is P*size)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 1382.1799000002102,
+      "setup_ms": null,
+      "total_init_ms": 1382.1799000002102,
+      "init_ms_per_rank": [
+        1382.1799000002102,
+        1378.866399999879
+      ],
+      "samples_ms": [
+        [
+          317.0897,
+          327.0436
+        ],
+        [
+          311.6108,
+          325.8911
+        ],
+        [
+          278.409,
+          286.5399
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        327.0436,
+        325.8911,
+        286.5399
+      ],
+      "summary": {
+        "p50_ms": 325.8911,
+        "p95_ms": 326.92835,
+        "mean_ms": 313.1582,
+        "min_ms": 286.5399,
+        "max_ms": 327.0436,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 325.8911,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 311.6108,
+            "p95_ms": 316.54181,
+            "mean_ms": 302.3698333333333
+          },
+          {
+            "rank": 1,
+            "p50_ms": 325.8911,
+            "p95_ms": 326.92835,
+            "mean_ms": 313.1582
+          }
+        ],
+        "bandwidth_gbps": 1.6473935986591839,
+        "bandwidth_gbps_per_rank": 0.8236967993295919,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 1128,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "alltoall",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (adjusted to a multiple of P for partition ops)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 1382.1799000002102,
+      "setup_ms": null,
+      "total_init_ms": 1382.1799000002102,
+      "init_ms_per_rank": [
+        1382.1799000002102,
+        1378.866399999879
+      ],
+      "samples_ms": [
+        [
+          155.8342,
+          156.8252
+        ],
+        [
+          152.5038,
+          144.3117
+        ],
+        [
+          173.0747,
+          164.5632
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        156.8252,
+        152.5038,
+        173.0747
+      ],
+      "summary": {
+        "p50_ms": 156.8252,
+        "p95_ms": 171.44975,
+        "mean_ms": 160.80123333333333,
+        "min_ms": 152.5038,
+        "max_ms": 173.0747,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 156.8252,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 155.8342,
+            "p95_ms": 171.35065,
+            "mean_ms": 160.4709
+          },
+          {
+            "rank": 1,
+            "p50_ms": 156.8252,
+            "p95_ms": 163.7894,
+            "mean_ms": 155.23336666666665
+          }
+        ],
+        "bandwidth_gbps": 3.4233714479560686,
+        "bandwidth_gbps_per_rank": 1.7116857239780343,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 1104,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "broadcast",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank buffer bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 1382.1799000002102,
+      "setup_ms": null,
+      "total_init_ms": 1382.1799000002102,
+      "init_ms_per_rank": [
+        1382.1799000002102,
+        1378.866399999879
+      ],
+      "samples_ms": [
+        [
+          132.4191,
+          140.9691
+        ],
+        [
+          138.1898,
+          141.3664
+        ],
+        [
+          141.0244,
+          154.9043
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        140.9691,
+        141.3664,
+        154.9043
+      ],
+      "summary": {
+        "p50_ms": 141.3664,
+        "p95_ms": 153.55051,
+        "mean_ms": 145.74660000000003,
+        "min_ms": 140.9691,
+        "max_ms": 154.9043,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 141.3664,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 138.1898,
+            "p95_ms": 140.74094000000002,
+            "mean_ms": 137.2111
+          },
+          {
+            "rank": 1,
+            "p50_ms": 141.3664,
+            "p95_ms": 153.55051,
+            "mean_ms": 145.74660000000003
+          }
+        ],
+        "bandwidth_gbps": 3.7977264187246758,
+        "bandwidth_gbps_per_rank": 1.8988632093623379,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 1104,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "reduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 1382.1799000002102,
+      "setup_ms": null,
+      "total_init_ms": 1382.1799000002102,
+      "init_ms_per_rank": [
+        1382.1799000002102,
+        1378.866399999879
+      ],
+      "samples_ms": [
+        [
+          2172.6349,
+          2174.0277
+        ],
+        [
+          2140.7599,
+          2144.9929
+        ],
+        [
+          2045.0995,
+          2049.3759
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        2174.0277,
+        2144.9929,
+        2049.3759
+      ],
+      "summary": {
+        "p50_ms": 2144.9929,
+        "p95_ms": 2171.12422,
+        "mean_ms": 2122.7988333333333,
+        "min_ms": 2049.3759,
+        "max_ms": 2174.0277,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 2144.9929,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2140.7599,
+            "p95_ms": 2169.4474,
+            "mean_ms": 2119.4981000000002
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2144.9929,
+            "p95_ms": 2171.12422,
+            "mean_ms": 2122.7988333333333
+          }
+        ],
+        "bandwidth_gbps": 0.2502902979305899,
+        "bandwidth_gbps_per_rank": 0.12514514896529494,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 1106,
+        "rss_delta_bytes_max": 4096
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allreduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": "ring",
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 535.1482999999462,
+      "setup_ms": null,
+      "total_init_ms": 535.1482999999462,
+      "init_ms_per_rank": [
+        526.2133999999605,
+        535.1482999999462
+      ],
+      "samples_ms": [
+        [
+          2285.8186,
+          2285.5946
+        ],
+        [
+          2034.8724,
+          2034.6848
+        ],
+        [
+          1926.1791,
+          1910.931
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        2285.8186,
+        2034.8724,
+        1926.1791
+      ],
+      "summary": {
+        "p50_ms": 2034.8724,
+        "p95_ms": 2260.72398,
+        "mean_ms": 2082.290033333333,
+        "min_ms": 1926.1791,
+        "max_ms": 2285.8186,
+        "slowest_rank": 0,
+        "slowest_rank_p50_ms": 2034.8724,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2034.8724,
+            "p95_ms": 2260.72398,
+            "mean_ms": 2082.290033333333
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2034.6848,
+            "p95_ms": 2260.50362,
+            "mean_ms": 2077.070133333333
+          }
+        ],
+        "bandwidth_gbps": 0.2638351731538548,
+        "bandwidth_gbps_per_rank": 0.1319175865769274,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 512,
+        "rss_delta_bytes_max": 4096
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allgather",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 536870912,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (receive buffer is P*size)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 535.1482999999462,
+      "setup_ms": null,
+      "total_init_ms": 535.1482999999462,
+      "init_ms_per_rank": [
+        526.2133999999605,
+        535.1482999999462
+      ],
+      "samples_ms": [
+        [
+          317.062,
+          285.3857
+        ],
+        [
+          280.1615,
+          311.3897
+        ],
+        [
+          257.205,
+          256.0939
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        317.062,
+        311.3897,
+        257.205
+      ],
+      "summary": {
+        "p50_ms": 311.3897,
+        "p95_ms": 316.49477,
+        "mean_ms": 295.2189,
+        "min_ms": 257.205,
+        "max_ms": 317.062,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 285.3857,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 280.1615,
+            "p95_ms": 313.37195,
+            "mean_ms": 284.8095
+          },
+          {
+            "rank": 1,
+            "p50_ms": 285.3857,
+            "p95_ms": 308.7893,
+            "mean_ms": 284.2897666666667
+          }
+        ],
+        "bandwidth_gbps": 1.724112621579969,
+        "bandwidth_gbps_per_rank": 0.8620563107899845,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 424,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "alltoall",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (adjusted to a multiple of P for partition ops)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 535.1482999999462,
+      "setup_ms": null,
+      "total_init_ms": 535.1482999999462,
+      "init_ms_per_rank": [
+        526.2133999999605,
+        535.1482999999462
+      ],
+      "samples_ms": [
+        [
+          159.6392,
+          172.8686
+        ],
+        [
+          154.667,
+          154.4769
+        ],
+        [
+          157.4655,
+          138.6957
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        172.8686,
+        154.667,
+        157.4655
+      ],
+      "summary": {
+        "p50_ms": 157.4655,
+        "p95_ms": 171.32828999999998,
+        "mean_ms": 161.6670333333333,
+        "min_ms": 154.667,
+        "max_ms": 172.8686,
+        "slowest_rank": 0,
+        "slowest_rank_p50_ms": 157.4655,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 157.4655,
+            "p95_ms": 159.42183,
+            "mean_ms": 157.25723333333335
+          },
+          {
+            "rank": 1,
+            "p50_ms": 154.4769,
+            "p95_ms": 171.02943,
+            "mean_ms": 155.34706666666668
+          }
+        ],
+        "bandwidth_gbps": 3.4094510353061467,
+        "bandwidth_gbps_per_rank": 1.7047255176530733,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 328,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "broadcast",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank buffer bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 535.1482999999462,
+      "setup_ms": null,
+      "total_init_ms": 535.1482999999462,
+      "init_ms_per_rank": [
+        526.2133999999605,
+        535.1482999999462
+      ],
+      "samples_ms": [
+        [
+          142.448,
+          150.3267
+        ],
+        [
+          152.2502,
+          143.6504
+        ],
+        [
+          137.7736,
+          150.7123
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        150.3267,
+        152.2502,
+        150.7123
+      ],
+      "summary": {
+        "p50_ms": 150.7123,
+        "p95_ms": 152.09641,
+        "mean_ms": 151.09640000000002,
+        "min_ms": 150.3267,
+        "max_ms": 152.2502,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 150.3267,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 142.448,
+            "p95_ms": 151.26998,
+            "mean_ms": 144.1572666666667
+          },
+          {
+            "rank": 1,
+            "p50_ms": 150.3267,
+            "p95_ms": 150.67374,
+            "mean_ms": 148.22979999999998
+          }
+        ],
+        "bandwidth_gbps": 3.562223600860713,
+        "bandwidth_gbps_per_rank": 1.7811118004303566,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 328,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "reduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 535.1482999999462,
+      "setup_ms": null,
+      "total_init_ms": 535.1482999999462,
+      "init_ms_per_rank": [
+        526.2133999999605,
+        535.1482999999462
+      ],
+      "samples_ms": [
+        [
+          2377.8092,
+          2364.3192
+        ],
+        [
+          2099.0908,
+          2117.2575
+        ],
+        [
+          2194.7705,
+          2175.5044
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        2377.8092,
+        2117.2575,
+        2194.7705
+      ],
+      "summary": {
+        "p50_ms": 2194.7705,
+        "p95_ms": 2359.50533,
+        "mean_ms": 2229.9457333333335,
+        "min_ms": 2117.2575,
+        "max_ms": 2377.8092,
+        "slowest_rank": 0,
+        "slowest_rank_p50_ms": 2194.7705,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2194.7705,
+            "p95_ms": 2359.50533,
+            "mean_ms": 2223.8901666666666
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2175.5044,
+            "p95_ms": 2345.43772,
+            "mean_ms": 2219.0270333333333
+          }
+        ],
+        "bandwidth_gbps": 0.24461369058860594,
+        "bandwidth_gbps_per_rank": 0.12230684529430297,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 328,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allreduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": "ring",
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 117.19369999991613,
+      "setup_ms": 1144.8321999998825,
+      "total_init_ms": 1262.0258999997986,
+      "init_ms_per_rank": [
+        117.19369999991613,
+        107.37519999997858
+      ],
+      "samples_ms": [
+        [
+          2036.756,
+          2056.0024
+        ],
+        [
+          2368.8847,
+          2349.2026
+        ],
+        [
+          1997.3316,
+          1997.1466
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        2056.0024,
+        2368.8847,
+        1997.3316
+      ],
+      "summary": {
+        "p50_ms": 2056.0024,
+        "p95_ms": 2337.59647,
+        "mean_ms": 2140.7395666666666,
+        "min_ms": 1997.3316,
+        "max_ms": 2368.8847,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 2056.0024,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2036.756,
+            "p95_ms": 2335.67183,
+            "mean_ms": 2134.3241
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2056.0024,
+            "p95_ms": 2319.88258,
+            "mean_ms": 2134.1172
+          }
+        ],
+        "bandwidth_gbps": 0.2611236796221639,
+        "bandwidth_gbps_per_rank": 0.13056183981108194,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 9859,
+        "rss_delta_bytes_max": 12288
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "allgather",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 536870912,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (receive buffer is P*size)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 117.19369999991613,
+      "setup_ms": 1144.8321999998825,
+      "total_init_ms": 1262.0258999997986,
+      "init_ms_per_rank": [
+        117.19369999991613,
+        107.37519999997858
+      ],
+      "samples_ms": [
+        [
+          295.3418,
+          312.1447
+        ],
+        [
+          323.8609,
+          301.3696
+        ],
+        [
+          291.2391,
+          311.2842
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        312.1447,
+        323.8609,
+        311.2842
+      ],
+      "summary": {
+        "p50_ms": 312.1447,
+        "p95_ms": 322.68928,
+        "mean_ms": 315.76326666666665,
+        "min_ms": 311.2842,
+        "max_ms": 323.8609,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 311.2842,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 295.3418,
+            "p95_ms": 321.00899,
+            "mean_ms": 303.48060000000004
+          },
+          {
+            "rank": 1,
+            "p50_ms": 311.2842,
+            "p95_ms": 312.05865,
+            "mean_ms": 308.2661666666667
+          }
+        ],
+        "bandwidth_gbps": 1.7199424241385486,
+        "bandwidth_gbps_per_rank": 0.8599712120692743,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 9763,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "alltoall",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes (adjusted to a multiple of P for partition ops)",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 117.19369999991613,
+      "setup_ms": 1144.8321999998825,
+      "total_init_ms": 1262.0258999997986,
+      "init_ms_per_rank": [
+        117.19369999991613,
+        107.37519999997858
+      ],
+      "samples_ms": [
+        [
+          178.077,
+          183.8857
+        ],
+        [
+          180.1686,
+          171.405
+        ],
+        [
+          187.4375,
+          164.5939
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        183.8857,
+        180.1686,
+        187.4375
+      ],
+      "summary": {
+        "p50_ms": 183.8857,
+        "p95_ms": 187.08232,
+        "mean_ms": 183.8306,
+        "min_ms": 180.1686,
+        "max_ms": 187.4375,
+        "slowest_rank": 0,
+        "slowest_rank_p50_ms": 180.1686,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 180.1686,
+            "p95_ms": 186.71061,
+            "mean_ms": 181.89436666666666
+          },
+          {
+            "rank": 1,
+            "p50_ms": 171.405,
+            "p95_ms": 182.63763,
+            "mean_ms": 173.29486666666665
+          }
+        ],
+        "bandwidth_gbps": 2.9195903324728345,
+        "bandwidth_gbps_per_rank": 1.4597951662364173,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 9523,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "broadcast",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank buffer bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 117.19369999991613,
+      "setup_ms": 1144.8321999998825,
+      "total_init_ms": 1262.0258999997986,
+      "init_ms_per_rank": [
+        117.19369999991613,
+        107.37519999997858
+      ],
+      "samples_ms": [
+        [
+          146.4527,
+          150.8389
+        ],
+        [
+          152.4762,
+          155.7313
+        ],
+        [
+          152.6188,
+          131.2932
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        150.8389,
+        155.7313,
+        152.6188
+      ],
+      "summary": {
+        "p50_ms": 152.6188,
+        "p95_ms": 155.42005,
+        "mean_ms": 153.063,
+        "min_ms": 150.8389,
+        "max_ms": 155.7313,
+        "slowest_rank": 0,
+        "slowest_rank_p50_ms": 152.4762,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 152.4762,
+            "p95_ms": 152.60454,
+            "mean_ms": 150.5159
+          },
+          {
+            "rank": 1,
+            "p50_ms": 150.8389,
+            "p95_ms": 155.24206,
+            "mean_ms": 145.95446666666666
+          }
+        ],
+        "bandwidth_gbps": 3.517724631565705,
+        "bandwidth_gbps_per_rank": 1.7588623157828525,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 9507,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "transport": "uv",
+      "op": "reduce",
+      "ranks": 2,
+      "dtype": "float32",
+      "algorithm": null,
+      "requested_size_bytes": 268435456,
+      "size_bytes": 268435456,
+      "count": 67108864,
+      "recv_bytes_per_rank": 268435456,
+      "root_send_bytes": 268435456,
+      "aggregate_input_bytes": 536870912,
+      "payload_definition": "per-rank send bytes",
+      "warmup": 1,
+      "repeats": 3,
+      "init_ms": 117.19369999991613,
+      "setup_ms": 1144.8321999998825,
+      "total_init_ms": 1262.0258999997986,
+      "init_ms_per_rank": [
+        117.19369999991613,
+        107.37519999997858
+      ],
+      "samples_ms": [
+        [
+          2103.4749,
+          2109.8113
+        ],
+        [
+          2376.0107,
+          2377.228
+        ],
+        [
+          2063.4072,
+          2049.6675
+        ]
+      ],
+      "enqueue_samples_ms": null,
+      "slowest_rank_per_round_ms": [
+        2109.8113,
+        2377.228,
+        2063.4072
+      ],
+      "summary": {
+        "p50_ms": 2109.8113,
+        "p95_ms": 2350.48633,
+        "mean_ms": 2183.4821666666667,
+        "min_ms": 2063.4072,
+        "max_ms": 2377.228,
+        "slowest_rank": 1,
+        "slowest_rank_p50_ms": 2109.8113,
+        "per_rank": [
+          {
+            "rank": 0,
+            "p50_ms": 2103.4749,
+            "p95_ms": 2348.7571199999998,
+            "mean_ms": 2180.9642666666664
+          },
+          {
+            "rank": 1,
+            "p50_ms": 2109.8113,
+            "p95_ms": 2350.48633,
+            "mean_ms": 2178.9022666666665
+          }
+        ],
+        "bandwidth_gbps": 0.25446394755777446,
+        "bandwidth_gbps_per_rank": 0.12723197377888723,
+        "bandwidth_formula": "P * size_bytes / (p50_ms / 1000) / 1e9 (aggregate input bytes / slowest-rank same-round P50)",
+        "enqueue": null
+      },
+      "correct": true,
+      "guard_intact": null,
+      "valid": true,
+      "verification_detail": null,
+      "cpu": {
+        "alloc_peak_bytes_max": 9107,
+        "rss_delta_bytes_max": 0
+      },
+      "gpu": null,
+      "notes": []
+    }
+  ],
+  "skipped": [
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "op": "scatter",
+      "requested_bytes": 268435456,
+      "reason": "baseline-safe guarded scatter buffers need 1610612736 B > scatter_guard_budget=805306368 B (T01 guard-backed slices; raise --scatter-guard-budget-mb to run)",
+      "ranks": 2
+    },
+    {
+      "layer": "pg",
+      "backend": "gloo",
+      "op": "reduce_scatter",
+      "requested_bytes": 268435456,
+      "reason": "gloo reduce_scatter is Linux-only (Gloo libuv has no implementation)",
+      "ranks": 2
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "op": "scatter",
+      "requested_bytes": 268435456,
+      "reason": "baseline-safe guarded scatter buffers need 1610612736 B > scatter_guard_budget=805306368 B (T01 guard-backed slices; raise --scatter-guard-budget-mb to run)",
+      "ranks": 2
+    },
+    {
+      "layer": "native",
+      "backend": "gloo",
+      "op": "reduce_scatter",
+      "requested_bytes": 268435456,
+      "reason": "gloo reduce_scatter is Linux-only (Gloo libuv has no implementation)",
+      "ranks": 2
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "op": "scatter",
+      "requested_bytes": 268435456,
+      "reason": "baseline-safe guarded scatter buffers need 1610612736 B > scatter_guard_budget=805306368 B (T01 guard-backed slices; raise --scatter-guard-budget-mb to run)",
+      "ranks": 2
+    },
+    {
+      "layer": "api",
+      "backend": "gloo",
+      "op": "reduce_scatter",
+      "requested_bytes": 268435456,
+      "reason": "gloo reduce_scatter is Linux-only (Gloo libuv has no implementation)",
+      "ranks": 2
+    }
+  ],
+  "errors": [],
+  "comparison": {
+    "baseline": "python\\benchmarks\\results\\baseline-windows-libuv-256MiB.json",
+    "status_counts": {
+      "improvement": 7,
+      "same": 7,
+      "regression": 1
+    },
+    "markdown": "python\\benchmarks\\results\\delta-windows-libuv-256MiB.md",
+    "rows": [
+      {
+        "layer": "api",
+        "backend": "gloo",
+        "op": "allgather",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 379.0566,
+          "p95_ms": 391.34096999999997,
+          "bandwidth_gbps": 1.4163344260461366,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 64.10739995772019,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 312.1447,
+          "p95_ms": 322.68928,
+          "bandwidth_gbps": 1.7199424241385486,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 117.19369999991613,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -17.65,
+        "delta_p95_ms_pct": -17.54,
+        "delta_bandwidth_pct": 21.44,
+        "status": "improvement"
+      },
+      {
+        "layer": "api",
+        "backend": "gloo",
+        "op": "allreduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": "ring",
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 2105.5508,
+          "p95_ms": 2127.2713099999996,
+          "bandwidth_gbps": 0.2549788454403475,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 64.10739995772019,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2056.0024,
+          "p95_ms": 2337.59647,
+          "bandwidth_gbps": 0.2611236796221639,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 117.19369999991613,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -2.35,
+        "delta_p95_ms_pct": 9.89,
+        "delta_bandwidth_pct": 2.41,
+        "status": "same"
+      },
+      {
+        "layer": "api",
+        "backend": "gloo",
+        "op": "alltoall",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 188.9316,
+          "p95_ms": 192.93849,
+          "bandwidth_gbps": 2.8416152300620965,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 64.10739995772019,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 183.8857,
+          "p95_ms": 187.08232,
+          "bandwidth_gbps": 2.9195903324728345,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 117.19369999991613,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -2.67,
+        "delta_p95_ms_pct": -3.04,
+        "delta_bandwidth_pct": 2.74,
+        "status": "same"
+      },
+      {
+        "layer": "api",
+        "backend": "gloo",
+        "op": "broadcast",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 299.59,
+          "p95_ms": 308.81797,
+          "bandwidth_gbps": 1.792018799025335,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 64.10739995772019,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 152.6188,
+          "p95_ms": 155.42005,
+          "bandwidth_gbps": 3.517724631565705,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 117.19369999991613,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -49.06,
+        "delta_p95_ms_pct": -49.67,
+        "delta_bandwidth_pct": 96.3,
+        "status": "improvement"
+      },
+      {
+        "layer": "api",
+        "backend": "gloo",
+        "op": "reduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 2028.1239,
+          "p95_ms": 2203.46658,
+          "bandwidth_gbps": 0.2647130739892173,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 64.10739995772019,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2109.8113,
+          "p95_ms": 2350.48633,
+          "bandwidth_gbps": 0.25446394755777446,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 117.19369999991613,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": 4.03,
+        "delta_p95_ms_pct": 6.67,
+        "delta_bandwidth_pct": -3.87,
+        "status": "same"
+      },
+      {
+        "layer": "native",
+        "backend": "gloo",
+        "op": "allgather",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 407.0634,
+          "p95_ms": 434.64255,
+          "bandwidth_gbps": 1.3188877015226619,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 546.4297999860719,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 311.3897,
+          "p95_ms": 316.49477,
+          "bandwidth_gbps": 1.724112621579969,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 535.1482999999462,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -23.5,
+        "delta_p95_ms_pct": -27.18,
+        "delta_bandwidth_pct": 30.72,
+        "status": "improvement"
+      },
+      {
+        "layer": "native",
+        "backend": "gloo",
+        "op": "allreduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": "ring",
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 2110.1249,
+          "p95_ms": 2204.68979,
+          "bandwidth_gbps": 0.2544261299414078,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 546.4297999860719,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2034.8724,
+          "p95_ms": 2260.72398,
+          "bandwidth_gbps": 0.2638351731538548,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 535.1482999999462,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -3.57,
+        "delta_p95_ms_pct": 2.54,
+        "delta_bandwidth_pct": 3.7,
+        "status": "same"
+      },
+      {
+        "layer": "native",
+        "backend": "gloo",
+        "op": "alltoall",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 190.9063,
+          "p95_ms": 214.33393,
+          "bandwidth_gbps": 2.812222079627545,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 546.4297999860719,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 157.4655,
+          "p95_ms": 171.32828999999998,
+          "bandwidth_gbps": 3.4094510353061467,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 535.1482999999462,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -17.52,
+        "delta_p95_ms_pct": -20.06,
+        "delta_bandwidth_pct": 21.24,
+        "status": "improvement"
+      },
+      {
+        "layer": "native",
+        "backend": "gloo",
+        "op": "broadcast",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 184.5741,
+          "p95_ms": 195.05568,
+          "bandwidth_gbps": 2.90870123164626,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 546.4297999860719,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 150.7123,
+          "p95_ms": 152.09641,
+          "bandwidth_gbps": 3.562223600860713,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 535.1482999999462,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -18.35,
+        "delta_p95_ms_pct": -22.02,
+        "delta_bandwidth_pct": 22.47,
+        "status": "improvement"
+      },
+      {
+        "layer": "native",
+        "backend": "gloo",
+        "op": "reduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 2124.8081,
+          "p95_ms": 2172.81401,
+          "bandwidth_gbps": 0.2526679524612128,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 546.4297999860719,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2194.7705,
+          "p95_ms": 2359.50533,
+          "bandwidth_gbps": 0.24461369058860594,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 535.1482999999462,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": 3.29,
+        "delta_p95_ms_pct": 8.59,
+        "delta_bandwidth_pct": -3.19,
+        "status": "same"
+      },
+      {
+        "layer": "pg",
+        "backend": "gloo",
+        "op": "allgather",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 319.3796,
+          "p95_ms": 333.31861999999995,
+          "bandwidth_gbps": 1.680980601140461,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1237.551199970767,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 325.8911,
+          "p95_ms": 326.92835,
+          "bandwidth_gbps": 1.6473935986591839,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1382.1799000002102,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": 2.04,
+        "delta_p95_ms_pct": -1.92,
+        "delta_bandwidth_pct": -2.0,
+        "status": "same"
+      },
+      {
+        "layer": "pg",
+        "backend": "gloo",
+        "op": "allreduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": "ring",
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 2077.6446,
+          "p95_ms": 2149.1723700000002,
+          "bandwidth_gbps": 0.2584036326520907,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1237.551199970767,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2076.1764,
+          "p95_ms": 2156.37738,
+          "bandwidth_gbps": 0.25858636674610114,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1382.1799000002102,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -0.07,
+        "delta_p95_ms_pct": 0.34,
+        "delta_bandwidth_pct": 0.07,
+        "status": "same"
+      },
+      {
+        "layer": "pg",
+        "backend": "gloo",
+        "op": "alltoall",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 201.9499,
+          "p95_ms": 211.58332,
+          "bandwidth_gbps": 2.6584361368834544,
+          "slowest_rank": 0,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1237.551199970767,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 156.8252,
+          "p95_ms": 171.44975,
+          "bandwidth_gbps": 3.4233714479560686,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1382.1799000002102,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -22.34,
+        "delta_p95_ms_pct": -18.97,
+        "delta_bandwidth_pct": 28.77,
+        "status": "improvement"
+      },
+      {
+        "layer": "pg",
+        "backend": "gloo",
+        "op": "broadcast",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 187.6043,
+          "p95_ms": 190.05104,
+          "bandwidth_gbps": 2.8617196514152394,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1237.551199970767,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 141.3664,
+          "p95_ms": 153.55051,
+          "bandwidth_gbps": 3.7977264187246758,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1382.1799000002102,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": -24.65,
+        "delta_p95_ms_pct": -19.21,
+        "delta_bandwidth_pct": 32.71,
+        "status": "improvement"
+      },
+      {
+        "layer": "pg",
+        "backend": "gloo",
+        "op": "reduce",
+        "ranks": 2,
+        "size_bytes": 268435456,
+        "algorithm": null,
+        "dtype": "float32",
+        "baseline": {
+          "p50_ms": 1889.7308,
+          "p95_ms": 2121.76169,
+          "bandwidth_gbps": 0.28409914893698085,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1237.551199970767,
+          "repeats": 3
+        },
+        "candidate": {
+          "p50_ms": 2144.9929,
+          "p95_ms": 2171.12422,
+          "bandwidth_gbps": 0.2502902979305899,
+          "slowest_rank": 1,
+          "valid": true,
+          "correct": true,
+          "guard_intact": null,
+          "init_ms": 1382.1799000002102,
+          "repeats": 3
+        },
+        "baseline_valid": true,
+        "candidate_valid": true,
+        "delta_p50_ms_pct": 13.51,
+        "delta_p95_ms_pct": 2.33,
+        "delta_bandwidth_pct": -11.9,
+        "status": "regression"
+      }
+    ]
+  }
+}
