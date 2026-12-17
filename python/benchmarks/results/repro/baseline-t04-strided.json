@@ -1,0 +1,89 @@
+{
+  "task": "T04",
+  "label": "baseline",
+  "reproduction": "ProcessGroupGloo.allreduce with np.arange(4)[::2] input/output views (backed by length-4 arrays, safe)",
+  "safe": true,
+  "ranks": 2,
+  "expected_view": [
+    0,
+    4
+  ],
+  "baseline_observed": {
+    "output_view": [
+      0,
+      -1
+    ],
+    "output_backing": [
+      0,
+      2,
+      -1,
+      -1
+    ],
+    "exception": null
+  },
+  "rank_results": [
+    {
+      "rank": 0,
+      "exception": null,
+      "input_view": [
+        0,
+        2
+      ],
+      "output_view": [
+        0,
+        -1
+      ],
+      "output_backing": [
+        0,
+        2,
+        -1,
+        -1
+      ],
+      "expected_output_view": [
+        0,
+        4
+      ],
+      "expected_output_backing_first2": [
+        0,
+        4
+      ],
+      "correct": false,
+      "rejected_before_native": false
+    },
+    {
+      "rank": 1,
+      "exception": null,
+      "input_view": [
+        0,
+        2
+      ],
+      "output_view": [
+        0,
+        -1
+      ],
+      "output_backing": [
+        0,
+        2,
+        -1,
+        -1
+      ],
+      "expected_output_view": [
+        0,
+        4
+      ],
+      "expected_output_backing_first2": [
+        0,
+        4
+      ],
+      "correct": false,
+      "rejected_before_native": false
+    }
+  ],
+  "exitcodes": [
+    0,
+    0
+  ],
+  "timed_out": false,
+  "wrong_result_on_baseline": true,
+  "rejected_on_fixed": false
+}

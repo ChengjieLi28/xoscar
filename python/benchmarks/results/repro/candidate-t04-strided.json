@@ -1,0 +1,89 @@
+{
+  "task": "T04",
+  "label": "candidate",
+  "reproduction": "ProcessGroupGloo.allreduce with np.arange(4)[::2] input/output views (backed by length-4 arrays, safe)",
+  "safe": true,
+  "ranks": 2,
+  "expected_view": [
+    0,
+    4
+  ],
+  "baseline_observed": {
+    "output_view": [
+      -1,
+      -1
+    ],
+    "output_backing": [
+      -1,
+      -1,
+      -1,
+      -1
+    ],
+    "exception": "ValueError: allreduce: argument 'send_data' must be C-contiguous; got a non-contiguous layout with shape=(2,), strides=(8,) (pass a C-contiguous copy, e.g. np.ascontiguousarray(data))"
+  },
+  "rank_results": [
+    {
+      "rank": 0,
+      "exception": "ValueError: allreduce: argument 'send_data' must be C-contiguous; got a non-contiguous layout with shape=(2,), strides=(8,) (pass a C-contiguous copy, e.g. np.ascontiguousarray(data))",
+      "input_view": [
+        0,
+        2
+      ],
+      "output_view": [
+        -1,
+        -1
+      ],
+      "output_backing": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "expected_output_view": [
+        0,
+        4
+      ],
+      "expected_output_backing_first2": [
+        0,
+        4
+      ],
+      "correct": false,
+      "rejected_before_native": true
+    },
+    {
+      "rank": 1,
+      "exception": "ValueError: allreduce: argument 'send_data' must be C-contiguous; got a non-contiguous layout with shape=(2,), strides=(8,) (pass a C-contiguous copy, e.g. np.ascontiguousarray(data))",
+      "input_view": [
+        0,
+        2
+      ],
+      "output_view": [
+        -1,
+        -1
+      ],
+      "output_backing": [
+        -1,
+        -1,
+        -1,
+        -1
+      ],
+      "expected_output_view": [
+        0,
+        4
+      ],
+      "expected_output_backing_first2": [
+        0,
+        4
+      ],
+      "correct": false,
+      "rejected_before_native": true
+    }
+  ],
+  "exitcodes": [
+    0,
+    0
+  ],
+  "timed_out": false,
+  "wrong_result_on_baseline": false,
+  "rejected_on_fixed": true
+}

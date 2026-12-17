@@ -1,0 +1,72 @@
+{
+  "task": "T01",
+  "label": "candidate",
+  "reproduction": "ProcessGroupGloo.scatter with guard-backed N-element views inside P*N allocations",
+  "safe": true,
+  "ranks": 2,
+  "chunk_elems": 2,
+  "guard_overwritten": false,
+  "payload_first_n_correct": true,
+  "expectation": {
+    "baseline": "payload [10,11]/[12,13] correct, guard regions overwritten",
+    "fixed": "payload correct and all guard regions unchanged"
+  },
+  "rank_results": [
+    {
+      "rank": 0,
+      "exception": null,
+      "recv_payload": [
+        10,
+        11
+      ],
+      "recv_backing": [
+        10,
+        11,
+        -1,
+        -1
+      ],
+      "expected_payload": [
+        10,
+        11
+      ],
+      "payload_correct": true,
+      "recv_guard_intact": true,
+      "send_guards_intact": true,
+      "guard_values": {
+        "send": -77,
+        "recv": -1
+      }
+    },
+    {
+      "rank": 1,
+      "exception": null,
+      "recv_payload": [
+        12,
+        13
+      ],
+      "recv_backing": [
+        12,
+        13,
+        -1,
+        -1
+      ],
+      "expected_payload": [
+        12,
+        13
+      ],
+      "payload_correct": true,
+      "recv_guard_intact": true,
+      "send_guards_intact": null,
+      "guard_values": {
+        "send": -77,
+        "recv": -1
+      }
+    }
+  ],
+  "exitcodes": [
+    0,
+    0
+  ],
+  "timed_out": false,
+  "verified": true
+}

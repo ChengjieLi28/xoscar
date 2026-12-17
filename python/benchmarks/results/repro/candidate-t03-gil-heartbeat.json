@@ -1,0 +1,66 @@
+{
+  "task": "T03",
+  "label": "candidate",
+  "reproduction": "rank 1 delays 300ms; rank 0 runs a 5ms Python heartbeat thread during recv(send-recv), allreduce, barrier",
+  "safe": true,
+  "ranks": 2,
+  "delay_s": 0.3,
+  "heartbeat_interval_s": 0.005,
+  "summary": {
+    "recv": {
+      "wait_ms": 280.09,
+      "heartbeats_during_wait": 49
+    },
+    "allreduce": {
+      "wait_ms": 279.57,
+      "heartbeats_during_wait": 49
+    },
+    "barrier": {
+      "wait_ms": 280.03,
+      "heartbeats_during_wait": 49
+    }
+  },
+  "expectation": {
+    "baseline": "recv has heartbeats (>0, GIL released by PR #213); allreduce/barrier have 0 heartbeats",
+    "fixed": "all blocking collectives release the GIL; all ops have >0 heartbeats"
+  },
+  "all_ops_release_gil": true,
+  "rank_results": [
+    {
+      "rank": 0,
+      "delay_s": 0.3,
+      "heartbeat_interval_s": 0.005,
+      "ops": {
+        "recv": {
+          "wait_ms": 280.0924000002851,
+          "heartbeats_during_wait": 49,
+          "heartbeats_raw": 53,
+          "window": "wait excluding first/last 10ms"
+        },
+        "allreduce": {
+          "wait_ms": 279.5713999998952,
+          "heartbeats_during_wait": 49,
+          "heartbeats_raw": 52,
+          "window": "wait excluding first/last 10ms"
+        },
+        "barrier": {
+          "wait_ms": 280.0286000001506,
+          "heartbeats_during_wait": 49,
+          "heartbeats_raw": 52,
+          "window": "wait excluding first/last 10ms"
+        }
+      }
+    },
+    {
+      "rank": 1,
+      "delay_s": 0.3,
+      "heartbeat_interval_s": 0.005,
+      "ops": {}
+    }
+  ],
+  "exitcodes": [
+    0,
+    0
+  ],
+  "timed_out": false
+}

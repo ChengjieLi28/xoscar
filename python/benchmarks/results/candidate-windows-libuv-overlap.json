@@ -1,0 +1,673 @@
+{
+  "schema": "xoscar-collective-benchmark/v1",
+  "meta": {
+    "schema": "xoscar-collective-benchmark/v1",
+    "label": "candidate-windows-libuv-overlap",
+    "created_at_utc": "2026-12-17T17:02:44.928585+00:00",
+    "argv": [
+      "python\\benchmarks\\benchmark_collective.py",
+      "--mode",
+      "overlap",
+      "--ops",
+      "allreduce",
+      "--ranks",
+      "2,4",
+      "--sizes",
+      "64KiB",
+      "--layers",
+      "pg,native",
+      "--repeats",
+      "8",
+      "--warmup",
+      "2",
+      "--overlap-rounds",
+      "5",
+      "--label",
+      "candidate-windows-libuv-overlap",
+      "--json",
+      "python\\benchmarks\\results\\candidate-windows-libuv-overlap.json",
+      "--compare-to",
+      "python\\benchmarks\\results\\baseline-windows-libuv-overlap.json",
+      "--markdown",
+      "python\\benchmarks\\results\\delta-windows-libuv-overlap.md"
+    ],
+    "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+    "python_executable": "D:\\venvs\\xoscar-dev\\Scripts\\python.exe",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "system": "Windows",
+    "release": "11",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 151 Stepping 2, GenuineIntel",
+    "cpu_count": 16,
+    "hostname": "DESKTOP-VO3E0Q9",
+    "pid": 3352,
+    "dtype": "float32",
+    "backend": "gloo",
+    "transport": "uv",
+    "algorithm": "ring",
+    "env": {
+      "NCCL_MULTI_RANK_GPU_ENABLE": null,
+      "CUDA_VISIBLE_DEVICES": null,
+      "NCCL_DEBUG": null,
+      "OMP_NUM_THREADS": null,
+      "COLLECTIVE_MASTER_IP": null,
+      "COLLECTIVE_MASTER_PORT": null,
+      "COLLECTIVE_RANK_ADDRESS": null
+    },
+    "xoscar_file": "D:\\workspace\\xoscar-wt\\integration\\python\\xoscar\\__init__.py",
+    "xoscar_version": "0.12.7+31.g492242f",
+    "repo_root": "D:\\workspace\\xoscar-wt\\integration",
+    "commit": "492242f4174144d55b723c9e6286c712de782796",
+    "branch": "collective/integration",
+    "git_dirty": true,
+    "git_status_lines": 6,
+    "xoscar_pygloo_file": "D:\\workspace\\xoscar-wt\\integration\\python\\xoscar\\collective\\xoscar_pygloo.cp312-win_amd64.pyd",
+    "gloo_transport": "uv",
+    "cupy_version": null,
+    "gpu_count": 0,
+    "nccl_version": null,
+    "plan": {
+      "ops": [
+        "allreduce"
+      ],
+      "ranks": [
+        2,
+        4
+      ],
+      "sizes": [
+        65536
+      ],
+      "layers": [
+        "pg",
+        "native"
+      ],
+      "backend": "gloo",
+      "dtype": "float32",
+      "algorithm": "ring",
+      "repeats": 8,
+      "warmup": 2,
+      "mode": "overlap",
+      "timeout": 240.0,
+      "device_id": 0,
+      "scatter_guard_budget_mb": 768.0,
+      "nccl_max_ranks": 3,
+      "nccl_max_bytes": 16777216,
+      "overlap_size_bytes": 65536,
+      "overlap_rounds": 5,
+      "overlap_delay_ms": 300.0,
+      "overlap_compute_iterations": 1000000,
+      "seed": 0,
+      "full": false
+    },
+    "notes": [],
+    "groups": [
+      {
+        "group": {
+          "layer": "pg",
+          "ranks": 2
+        },
+        "init": {
+          "init_ms_max": 1421.6733000002932,
+          "init_ms_per_rank": [
+            1420.8378000002995,
+            1421.6733000002932
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {
+          "overlap": {
+            "op": "allreduce",
+            "size_bytes": 65536,
+            "ranks": 2,
+            "delay_ms": 300.0,
+            "rounds": 5,
+            "comm_only_ms": [
+              300.7799,
+              301.0545,
+              300.7623,
+              300.8701,
+              301.0398
+            ],
+            "compute_only_ms": [
+              70.7385,
+              70.9148,
+              76.1187,
+              75.5403,
+              72.8515
+            ],
+            "overlap_wall_ms": [
+              300.8392,
+              301.0064,
+              300.8422,
+              300.6933,
+              301.1787
+            ],
+            "overlap_comm_ms": [
+              300.5834,
+              300.6988,
+              300.3871,
+              300.3635,
+              300.8442
+            ],
+            "overlap_compute_ms": [
+              66.9016,
+              69.5103,
+              88.611,
+              70.943,
+              67.7022
+            ],
+            "overlap_gain_ms": [
+              70.67919999999998,
+              70.96290000000005,
+              76.03879999999998,
+              75.71709999999996,
+              72.71260000000001
+            ],
+            "summary": {
+              "comm_only_p50_ms": 300.8701,
+              "compute_only_p50_ms": 72.8515,
+              "overlap_wall_p50_ms": 300.8422,
+              "overlap_comm_p50_ms": 300.5834,
+              "overlap_compute_p50_ms": 69.5103,
+              "overlap_gain_p50_ms": 72.71260000000001,
+              "overlap_efficiency": 0.9980933817423115,
+              "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+            },
+            "layer": "pg"
+          }
+        }
+      },
+      {
+        "group": {
+          "layer": "pg",
+          "ranks": 4
+        },
+        "init": {
+          "init_ms_max": 1454.3715999998312,
+          "init_ms_per_rank": [
+            1446.1084999998093,
+            1454.3715999998312,
+            1440.8433000003242,
+            1441.9624000001932
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {
+          "overlap": {
+            "op": "allreduce",
+            "size_bytes": 65536,
+            "ranks": 4,
+            "delay_ms": 300.0,
+            "rounds": 5,
+            "comm_only_ms": [
+              301.5046,
+              302.058,
+              301.8788,
+              301.7023,
+              301.9333
+            ],
+            "compute_only_ms": [
+              74.6753,
+              73.9283,
+              76.7751,
+              76.6051,
+              78.7869
+            ],
+            "overlap_wall_ms": [
+              301.5219,
+              301.8369,
+              301.7016,
+              301.8484,
+              301.277
+            ],
+            "overlap_comm_ms": [
+              301.2532,
+              301.5567,
+              301.2358,
+              301.5669,
+              300.9162
+            ],
+            "overlap_compute_ms": [
+              67.2671,
+              72.336,
+              77.0569,
+              73.1502,
+              71.6291
+            ],
+            "overlap_gain_ms": [
+              74.65799999999996,
+              74.14939999999996,
+              76.95230000000004,
+              76.45899999999995,
+              79.44319999999999
+            ],
+            "summary": {
+              "comm_only_p50_ms": 301.8788,
+              "compute_only_p50_ms": 76.6051,
+              "overlap_wall_p50_ms": 301.7016,
+              "overlap_comm_p50_ms": 301.2532,
+              "overlap_compute_p50_ms": 72.336,
+              "overlap_gain_p50_ms": 76.45899999999995,
+              "overlap_efficiency": 0.9980928162746339,
+              "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+            },
+            "layer": "pg"
+          }
+        }
+      },
+      {
+        "group": {
+          "layer": "native",
+          "ranks": 2
+        },
+        "init": {
+          "init_ms_max": 550.1834000001509,
+          "init_ms_per_rank": [
+            530.9230000002572,
+            550.1834000001509
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {
+          "overlap": {
+            "op": "allreduce",
+            "size_bytes": 65536,
+            "ranks": 2,
+            "delay_ms": 300.0,
+            "rounds": 5,
+            "comm_only_ms": [
+              300.9163,
+              300.825,
+              301.2143,
+              300.8283,
+              300.9446
+            ],
+            "compute_only_ms": [
+              82.2813,
+              70.2654,
+              74.9232,
+              74.1121,
+              77.193
+            ],
+            "overlap_wall_ms": [
+              300.6597,
+              300.7936,
+              300.8685,
+              300.8296,
+              301.0315
+            ],
+            "overlap_comm_ms": [
+              300.3816,
+              300.4576,
+              300.5656,
+              300.3669,
+              300.6039
+            ],
+            "overlap_compute_ms": [
+              69.5525,
+              70.5979,
+              71.6215,
+              81.3371,
+              69.8696
+            ],
+            "overlap_gain_ms": [
+              82.53789999999998,
+              70.29679999999996,
+              75.269,
+              74.11079999999998,
+              77.10609999999997
+            ],
+            "summary": {
+              "comm_only_p50_ms": 300.9163,
+              "compute_only_p50_ms": 74.9232,
+              "overlap_wall_p50_ms": 300.8296,
+              "overlap_comm_p50_ms": 300.4576,
+              "overlap_compute_p50_ms": 70.5979,
+              "overlap_gain_p50_ms": 75.269,
+              "overlap_efficiency": 1.0046153928289236,
+              "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+            },
+            "layer": "native"
+          }
+        }
+      },
+      {
+        "group": {
+          "layer": "native",
+          "ranks": 4
+        },
+        "init": {
+          "init_ms_max": 61.70399999973597,
+          "init_ms_per_rank": [
+            58.95039999995788,
+            46.62660000030883,
+            53.47149999988687,
+            61.70399999973597
+          ],
+          "setup_ms_max": null,
+          "driver_init_wall_ms_max": null,
+          "note": "init_ms measured inside each rank process (store/connectFullMesh, PG construction or init_process_group); setup_ms is the api layer pool+actor creation before init; driver_init_wall includes pool creation, actor creation and init_process_group"
+        },
+        "aux": {
+          "overlap": {
+            "op": "allreduce",
+            "size_bytes": 65536,
+            "ranks": 4,
+            "delay_ms": 300.0,
+            "rounds": 5,
+            "comm_only_ms": [
+              301.5749,
+              301.4967,
+              301.8563,
+              301.669,
+              301.6245
+            ],
+            "compute_only_ms": [
+              74.3169,
+              72.0076,
+              79.4729,
+              82.0239,
+              76.888
+            ],
+            "overlap_wall_ms": [
+              301.1052,
+              301.6304,
+              301.4835,
+              301.7991,
+              301.9257
+            ],
+            "overlap_comm_ms": [
+              300.7805,
+              301.3857,
+              301.2284,
+              301.4852,
+              301.5022
+            ],
+            "overlap_compute_ms": [
+              69.8972,
+              66.5977,
+              74.4856,
+              74.0802,
+              79.9848
+            ],
+            "overlap_gain_ms": [
+              74.78659999999996,
+              71.87389999999994,
+              79.84569999999997,
+              81.8938,
+              76.58680000000004
+            ],
+            "summary": {
+              "comm_only_p50_ms": 301.6245,
+              "compute_only_p50_ms": 76.888,
+              "overlap_wall_p50_ms": 301.6304,
+              "overlap_comm_p50_ms": 301.3857,
+              "overlap_compute_p50_ms": 74.0802,
+              "overlap_gain_p50_ms": 76.58680000000004,
+              "overlap_efficiency": 0.9960826136718348,
+              "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+            },
+            "layer": "native"
+          }
+        }
+      }
+    ],
+    "overlap": [
+      {
+        "op": "allreduce",
+        "size_bytes": 65536,
+        "ranks": 2,
+        "delay_ms": 300.0,
+        "rounds": 5,
+        "comm_only_ms": [
+          300.7799,
+          301.0545,
+          300.7623,
+          300.8701,
+          301.0398
+        ],
+        "compute_only_ms": [
+          70.7385,
+          70.9148,
+          76.1187,
+          75.5403,
+          72.8515
+        ],
+        "overlap_wall_ms": [
+          300.8392,
+          301.0064,
+          300.8422,
+          300.6933,
+          301.1787
+        ],
+        "overlap_comm_ms": [
+          300.5834,
+          300.6988,
+          300.3871,
+          300.3635,
+          300.8442
+        ],
+        "overlap_compute_ms": [
+          66.9016,
+          69.5103,
+          88.611,
+          70.943,
+          67.7022
+        ],
+        "overlap_gain_ms": [
+          70.67919999999998,
+          70.96290000000005,
+          76.03879999999998,
+          75.71709999999996,
+          72.71260000000001
+        ],
+        "summary": {
+          "comm_only_p50_ms": 300.8701,
+          "compute_only_p50_ms": 72.8515,
+          "overlap_wall_p50_ms": 300.8422,
+          "overlap_comm_p50_ms": 300.5834,
+          "overlap_compute_p50_ms": 69.5103,
+          "overlap_gain_p50_ms": 72.71260000000001,
+          "overlap_efficiency": 0.9980933817423115,
+          "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+        },
+        "layer": "pg"
+      },
+      {
+        "op": "allreduce",
+        "size_bytes": 65536,
+        "ranks": 4,
+        "delay_ms": 300.0,
+        "rounds": 5,
+        "comm_only_ms": [
+          301.5046,
+          302.058,
+          301.8788,
+          301.7023,
+          301.9333
+        ],
+        "compute_only_ms": [
+          74.6753,
+          73.9283,
+          76.7751,
+          76.6051,
+          78.7869
+        ],
+        "overlap_wall_ms": [
+          301.5219,
+          301.8369,
+          301.7016,
+          301.8484,
+          301.277
+        ],
+        "overlap_comm_ms": [
+          301.2532,
+          301.5567,
+          301.2358,
+          301.5669,
+          300.9162
+        ],
+        "overlap_compute_ms": [
+          67.2671,
+          72.336,
+          77.0569,
+          73.1502,
+          71.6291
+        ],
+        "overlap_gain_ms": [
+          74.65799999999996,
+          74.14939999999996,
+          76.95230000000004,
+          76.45899999999995,
+          79.44319999999999
+        ],
+        "summary": {
+          "comm_only_p50_ms": 301.8788,
+          "compute_only_p50_ms": 76.6051,
+          "overlap_wall_p50_ms": 301.7016,
+          "overlap_comm_p50_ms": 301.2532,
+          "overlap_compute_p50_ms": 72.336,
+          "overlap_gain_p50_ms": 76.45899999999995,
+          "overlap_efficiency": 0.9980928162746339,
+          "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+        },
+        "layer": "pg"
+      },
+      {
+        "op": "allreduce",
+        "size_bytes": 65536,
+        "ranks": 2,
+        "delay_ms": 300.0,
+        "rounds": 5,
+        "comm_only_ms": [
+          300.9163,
+          300.825,
+          301.2143,
+          300.8283,
+          300.9446
+        ],
+        "compute_only_ms": [
+          82.2813,
+          70.2654,
+          74.9232,
+          74.1121,
+          77.193
+        ],
+        "overlap_wall_ms": [
+          300.6597,
+          300.7936,
+          300.8685,
+          300.8296,
+          301.0315
+        ],
+        "overlap_comm_ms": [
+          300.3816,
+          300.4576,
+          300.5656,
+          300.3669,
+          300.6039
+        ],
+        "overlap_compute_ms": [
+          69.5525,
+          70.5979,
+          71.6215,
+          81.3371,
+          69.8696
+        ],
+        "overlap_gain_ms": [
+          82.53789999999998,
+          70.29679999999996,
+          75.269,
+          74.11079999999998,
+          77.10609999999997
+        ],
+        "summary": {
+          "comm_only_p50_ms": 300.9163,
+          "compute_only_p50_ms": 74.9232,
+          "overlap_wall_p50_ms": 300.8296,
+          "overlap_comm_p50_ms": 300.4576,
+          "overlap_compute_p50_ms": 70.5979,
+          "overlap_gain_p50_ms": 75.269,
+          "overlap_efficiency": 1.0046153928289236,
+          "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+        },
+        "layer": "native"
+      },
+      {
+        "op": "allreduce",
+        "size_bytes": 65536,
+        "ranks": 4,
+        "delay_ms": 300.0,
+        "rounds": 5,
+        "comm_only_ms": [
+          301.5749,
+          301.4967,
+          301.8563,
+          301.669,
+          301.6245
+        ],
+        "compute_only_ms": [
+          74.3169,
+          72.0076,
+          79.4729,
+          82.0239,
+          76.888
+        ],
+        "overlap_wall_ms": [
+          301.1052,
+          301.6304,
+          301.4835,
+          301.7991,
+          301.9257
+        ],
+        "overlap_comm_ms": [
+          300.7805,
+          301.3857,
+          301.2284,
+          301.4852,
+          301.5022
+        ],
+        "overlap_compute_ms": [
+          69.8972,
+          66.5977,
+          74.4856,
+          74.0802,
+          79.9848
+        ],
+        "overlap_gain_ms": [
+          74.78659999999996,
+          71.87389999999994,
+          79.84569999999997,
+          81.8938,
+          76.58680000000004
+        ],
+        "summary": {
+          "comm_only_p50_ms": 301.6245,
+          "compute_only_p50_ms": 76.888,
+          "overlap_wall_p50_ms": 301.6304,
+          "overlap_comm_p50_ms": 301.3857,
+          "overlap_compute_p50_ms": 74.0802,
+          "overlap_gain_p50_ms": 76.58680000000004,
+          "overlap_efficiency": 0.9960826136718348,
+          "definition": "overlap_gain = comm_only + compute_only - overlap_wall; efficiency = gain / min(comm_only, compute_only); ~1 means full overlap (GIL released), ~0 means serialized."
+        },
+        "layer": "native"
+      }
+    ]
+  },
+  "results": [],
+  "skipped": [],
+  "errors": [],
+  "comparison": {
+    "baseline": "python\\benchmarks\\results\\baseline-windows-libuv-overlap.json",
+    "status_counts": {},
+    "markdown": "python\\benchmarks\\results\\delta-windows-libuv-overlap.md",
+    "rows": []
+  }
+}

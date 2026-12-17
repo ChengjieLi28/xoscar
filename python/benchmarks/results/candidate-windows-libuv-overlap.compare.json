@@ -1,0 +1,25 @@
+{
+  "schema": "xoscar-collective-compare/v1",
+  "baseline": {
+    "label": "baseline-windows-libuv-overlap",
+    "commit": "08f5771831084e8b0ef8c4ac9ba21cc455082e8d",
+    "created_at_utc": "2026-12-17T15:27:03.709884+00:00"
+  },
+  "candidate": {
+    "label": "candidate-windows-libuv-overlap",
+    "commit": "492242f4174144d55b723c9e6286c712de782796",
+    "created_at_utc": "2026-12-17T17:02:44.928585+00:00"
+  },
+  "rows": [],
+  "status_counts": {},
+  "rules": {
+    "delta": "(candidate - baseline) / baseline * 100",
+    "latency": "slowest-rank same-round P50/P95; lower is better",
+    "bandwidth": "aggregate input bytes / slowest-rank same-round P50; higher is better",
+    "status_thresholds_pct": {
+      "regression": "> +10% p50",
+      "improvement": "< -10% p50"
+    },
+    "invalid_baseline": "rows with valid=false are excluded from deltas"
+  }
+}
