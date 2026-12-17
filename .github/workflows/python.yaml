@@ -191,6 +191,11 @@ jobs:
             --cov-config=setup.cfg --cov-report=xml --cov=xoscar xoscar
         else
           conda activate ${{ env.CONDA_ENV }}
+          # The `cuda` selector picks up all GPU-marked tests, including the
+          # collective NCCL tests (they skip at runtime with a concrete reason
+          # when fewer GPUs than required are present).  CPU-only collective
+          # mock/validation tests carry no `cuda` mark and run in the `xoscar`
+          # job above.  `nixl` tests remain selected as before.
           pytest -s -v -m "cuda or nixl" --cov-config=setup.cfg --cov-report=xml --cov=xoscar
         fi
       working-directory: ./python
