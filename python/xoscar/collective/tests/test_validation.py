@@ -1321,6 +1321,8 @@ def test_spy_allgatherv_binding_compatibility(monkeypatch):
 
 
 class _FakePG:
+    """Sync-only fake process group (models a PG without the T11 executor)."""
+
     def __init__(self):
         self.calls = []
 
@@ -1331,7 +1333,9 @@ class _FakePG:
         return fn
 
     def __getattr__(self, name):
-        if name.startswith("__"):
+        # No T11 executor on the fake, so RankActor must fall back to a direct
+        # synchronous PG call (this is what the baseline-style unit tests use).
+        if name.startswith("__") or name in ("submit", "run_async"):
             raise AttributeError(name)
         return self._record(name)
 
@@ -1350,36 +1354,38 @@ def _make_rank_actor(backend, device_id=0):
     return actor
 
 
-def test_rankactor_gloo_allreduce_algorithm_policy():
+@pytest.mark.asyncio
+async def test_rankactor_gloo_allreduce_algorithm_policy():
     actor = _make_rank_actor("gloo")
     send = np.arange(4, dtype=np.int32)
     recv = np.zeros(4, dtype=np.int32)
-    actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.BCUBE, tag=13)
+    await actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.BCUBE, tag=13)
     name, args, kwargs = actor._fake_pg.calls[-1]
     assert name == "allreduce" and kwargs["algorithm"] is AllReduceAlgorithm.BCUBE
     assert kwargs["tag"] == 13 and kwargs["op"] is CollectiveReduceOp.SUM
     # Gloo stream must be None: non-None raises before reaching the PG.
     actor._fake_pg.calls.clear()
     with pytest.raises(ValueError, match="stream"):
-        actor.allreduce(send, recv, stream=object())
+        await actor.allreduce(send, recv, stream=object())
     assert actor._fake_pg.calls == []
     # Invalid algorithm / tag rejected before the PG.
     with pytest.raises(ValueError):
-        actor.allreduce(send, recv, algorithm=42)
+        await actor.allreduce(send, recv, algorithm=42)
     with pytest.raises(TypeError):
-        actor.allreduce(send, recv, algorithm="bcube")
+        await actor.allreduce(send, recv, algorithm="bcube")
     with pytest.raises(ValueError):
-        actor.allreduce(send, recv, tag=-1)
+        await actor.allreduce(send, recv, tag=-1)
     with pytest.raises(TypeError):
-        actor.allreduce(send, recv, tag="x")
+        await actor.allreduce(send, recv, tag="x")
     assert actor._fake_pg.calls == []
     # group_name None -> "default" (the fake PG is registered under "default";
     # a raw None lookup would raise KeyError).
-    actor.allreduce(send, recv, pg_name=None)
+    await actor.allreduce(send, recv, pg_name=None)
     assert actor._fake_pg.calls[-1][0] == "allreduce"
 
 
-def test_rankactor_gloo_cross_cutting_args():
+@pytest.mark.asyncio
+async def test_rankactor_gloo_cross_cutting_args():
     actor = _make_rank_actor("gloo")
     send = np.arange(4, dtype=np.int32)
     recv = np.zeros(4, dtype=np.int32)
@@ -1388,13 +1394,13 @@ def test_rankactor_gloo_cross_cutting_args():
         fn = getattr(actor, method)
         with pytest.raises(ValueError, match="stream"):
             if method in ("reduce", "gather", "scatter", "broadcast"):
-                fn(send, recv, stream=object())
+                await fn(send, recv, stream=object())
             elif method == "reduce_scatter":
-                fn(send, recv, [2, 2], stream=object())
+                await fn(send, recv, [2, 2], stream=object())
             elif method == "scatter":
-                fn([send, send], recv, stream=object())
+                await fn([send, send], recv, stream=object())
             else:
-                fn(send, recv, stream=object())
+                await fn(send, recv, stream=object())
         assert actor._fake_pg.calls == [], method
     # Gloo tag range is validated for tagged ops.
     for method in ("reduce", "gather", "allgather", "alltoall", "broadcast"):
@@ -1402,63 +1408,64 @@ def test_rankactor_gloo_cross_cutting_args():
         fn = getattr(actor, method)
         with pytest.raises(ValueError, match="tag"):
             if method == "reduce":
-                fn(send, recv, tag=2**32)
+                await fn(send, recv, tag=2**32)
             elif method == "gather":
-                fn(send, recv, tag=2**32)
+                await fn(send, recv, tag=2**32)
             else:
-                fn(send, recv, tag=2**32)
+                await fn(send, recv, tag=2**32)
         assert actor._fake_pg.calls == [], method
     # reduce_scatter inplace validation on Gloo: non-bool rejected.
     actor._fake_pg.calls.clear()
     with pytest.raises(TypeError, match="inplace"):
-        actor.reduce_scatter(send, recv, [2, 2], inplace=1)
+        await actor.reduce_scatter(send, recv, [2, 2], inplace=1)
     assert actor._fake_pg.calls == []
     # valid inplace=True reaches the Gloo PG as keyword
-    actor.reduce_scatter(send, send[2:4], [2, 2], inplace=True)
+    await actor.reduce_scatter(send, send[2:4], [2, 2], inplace=True)
     assert actor._fake_pg.calls[-1][2]["inplace"] is True
 
 
-def test_rankactor_nccl_cross_cutting_args_without_cupy_gpu():
+@pytest.mark.asyncio
+async def test_rankactor_nccl_cross_cutting_args_without_cupy_gpu():
     actor = _make_rank_actor("nccl", device_id=0)
     send = np.arange(4, dtype=np.int32)
     recv = np.zeros(4, dtype=np.int32)
     # RING/UNSPECIFIED accepted; BCUBE / invalid rejected.
-    actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.RING, stream=None, tag=0)
+    await actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.RING, stream=None, tag=0)
     assert actor._fake_pg.calls[-1][0] == "allreduce"
-    actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.UNSPECIFIED)
+    await actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.UNSPECIFIED)
     assert actor._fake_pg.calls[-1][0] == "allreduce"
     actor._fake_pg.calls.clear()
     with pytest.raises(NotImplementedError, match="BCUBE"):
-        actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.BCUBE)
+        await actor.allreduce(send, recv, algorithm=AllReduceAlgorithm.BCUBE)
     with pytest.raises(ValueError, match="tag"):
-        actor.allreduce(send, recv, tag=1)
+        await actor.allreduce(send, recv, tag=1)
     with pytest.raises(TypeError, match="stream"):
-        actor.allreduce(send, recv, stream=object())
+        await actor.allreduce(send, recv, stream=object())
     assert actor._fake_pg.calls == []
     # inplace=True on NCCL -> NotImplementedError before PG; inplace=False works.
     with pytest.raises(NotImplementedError, match="inplace"):
-        actor.reduce_scatter(send, recv, [2, 2], inplace=True)
+        await actor.reduce_scatter(send, recv, [2, 2], inplace=True)
     assert actor._fake_pg.calls == []
-    actor.reduce_scatter(send, recv, [2, 2], stream=None)
+    await actor.reduce_scatter(send, recv, [2, 2], stream=None)
     assert actor._fake_pg.calls[-1][0] == "reduce_scatter"
     # tag=0/None accepted on tagged NCCL ops
     for method in ("reduce", "gather", "allgather", "scatter", "alltoall", "broadcast"):
         actor._fake_pg.calls.clear()
         fn = getattr(actor, method)
         if method == "scatter":
-            fn([send, send], recv, tag=None)
+            await fn([send, send], recv, tag=None)
         elif method in ("reduce", "gather", "broadcast"):
-            fn(send, recv, tag=0)
+            await fn(send, recv, tag=0)
         else:
-            fn(send, recv, tag=None)
+            await fn(send, recv, tag=None)
         assert actor._fake_pg.calls[-1][0] == method
         with pytest.raises(ValueError, match="tag"):
             if method == "scatter":
-                fn([send, send], recv, tag=3)
+                await fn([send, send], recv, tag=3)
             elif method in ("reduce", "gather", "broadcast"):
-                fn(send, recv, tag=3)
+                await fn(send, recv, tag=3)
             else:
-                fn(send, recv, tag=3)
+                await fn(send, recv, tag=3)
 
 
 # ---------------------------------------------------------------------------

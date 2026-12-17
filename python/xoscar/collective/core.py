@@ -77,14 +77,17 @@ a native call; all ranks must agree on passing zero-length buffers.
 See ``doc/source/user_guide/collective.rst`` for the full capability matrix
 and usage notes.
 """
+import asyncio
 import logging
 import numbers
 import os
-from collections import defaultdict
+import threading
+from collections import OrderedDict, defaultdict
 from typing import Any, Dict, List, Optional
 
 from .. import Actor, actor_ref
 from ..context import get_context
+from ..core import LocalActorRef
 from ..errors import ActorNotExist
 from .common import (
     COLLECTIVE_DEVICE_ID_ENV_KEY,
@@ -107,6 +110,175 @@ from .utils import (
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
+
+
+# ---------------------------------------------------------------------------
+# T18: public-entry dedup + bounded local-only RankActor reference cache
+# ---------------------------------------------------------------------------
+# ``_get_rank_actor_ref`` performs the single env read + actor_ref lookup shared
+# by every public collective.  On the realistic local path (public API called
+# in the process that hosts the RankActor: ``COLLECTIVE_RANK_ADDRESS`` is only
+# set there) each fresh ``LocalActorRef`` plus its first ``__getattr__`` method
+# lookup costs more than the lookup itself.  A small bounded cache keyed by
+# (pid, event loop, context, address, session generation) removes that
+# per-call allocation.  The cache is only consulted while this process holds a
+# live generation token registered by ``RankActor._initialize`` /
+# ``reinitialize``; monkeypatched ``actor_ref`` tests and remote (RPC) refs
+# bypass it.  See notes/evidence-async.md for measurements.
+_RANK_ACTOR_UID = "RankActor"
+_ACTOR_REF_CACHE_MAX = 8
+
+
+class _ActorRefCacheEntry:
+    __slots__ = ("pid", "loop", "context", "address", "generation", "ref")
+
+    def __init__(self, pid, loop, context, address, generation, ref):
+        self.pid = pid
+        self.loop = loop
+        self.context = context
+        self.address = address
+        self.generation = generation
+        self.ref = ref
+
+
+_actor_ref_cache_lock = threading.Lock()
+# insertion id -> entry (OrderedDict used as a bounded LRU)
+_actor_ref_cache: "OrderedDict[int, _ActorRefCacheEntry]" = OrderedDict()
+_actor_ref_cache_seq = 0
+# address -> opaque session generation token for a live local RankActor
+_rank_actor_generations: Dict[str, object] = {}
+
+
+def _register_rank_actor_generation(address: Optional[str]) -> Optional[object]:
+    """Mark ``address`` as hosting a live local RankActor (new session)."""
+    if not isinstance(address, str) or not address:
+        return None
+    token = object()
+    with _actor_ref_cache_lock:
+        _rank_actor_generations[address] = token
+        # Entries from a previous session at this address can never match again.
+        for key in [k for k, e in _actor_ref_cache.items() if e.address == address]:
+            _actor_ref_cache.pop(key, None)
+    return token
+
+
+def _invalidate_rank_actor_ref_cache(address: Optional[str] = None) -> None:
+    """Forget cached RankActor refs (one address, or all) and its generation.
+
+    Called by ``RankActor._initialize`` (before building a new session) and by
+    ``_full_teardown`` (destroy_process_group full teardown / actor destroy),
+    so a destroyed or replaced actor can never be served from the cache.
+    """
+    with _actor_ref_cache_lock:
+        if address is None:
+            _actor_ref_cache.clear()
+            _rank_actor_generations.clear()
+            return
+        _rank_actor_generations.pop(address, None)
+        for key in [k for k, e in _actor_ref_cache.items() if e.address == address]:
+            _actor_ref_cache.pop(key, None)
+
+
+def _purge_stale_actor_ref_cache_locked(pid: int) -> None:
+    """Drop entries that can never be valid again (other pid / closed loop)."""
+    for key in [
+        k
+        for k, e in _actor_ref_cache.items()
+        if e.pid != pid or e.loop.is_closed()
+    ]:
+        _actor_ref_cache.pop(key, None)
+
+
+def _cache_lookup_rank_actor_ref(loop, context, address, generation):
+    pid = os.getpid()
+    with _actor_ref_cache_lock:
+        _purge_stale_actor_ref_cache_locked(pid)
+        for key, entry in _actor_ref_cache.items():
+            if (
+                entry.pid == pid
+                and entry.loop is loop
+                and entry.context is context
+                and entry.address == address
+                and entry.generation is generation
+            ):
+                _actor_ref_cache.move_to_end(key)
+                return entry.ref
+        return None
+
+
+def _cache_store_rank_actor_ref(loop, context, address, generation, ref) -> None:
+    global _actor_ref_cache_seq
+    pid = os.getpid()
+    with _actor_ref_cache_lock:
+        if _rank_actor_generations.get(address) is not generation:
+            # A teardown/reinit raced with the lookup: never cache a ref for a
+            # session that is no longer current.
+            return
+        _purge_stale_actor_ref_cache_locked(pid)
+        for key in [
+            k
+            for k, e in _actor_ref_cache.items()
+            if e.pid == pid
+            and e.loop is loop
+            and e.context is context
+            and e.address == address
+            and e.generation is generation
+        ]:
+            _actor_ref_cache.pop(key, None)
+        _actor_ref_cache_seq += 1
+        _actor_ref_cache[_actor_ref_cache_seq] = _ActorRefCacheEntry(
+            pid, loop, context, address, generation, ref
+        )
+        while len(_actor_ref_cache) > _ACTOR_REF_CACHE_MAX:
+            _actor_ref_cache.popitem(last=False)
+
+
+async def _get_rank_actor_ref():
+    """Return this process's local RankActor reference (T18 entry helper).
+
+    One ``COLLECTIVE_RANK_ADDRESS`` env read + one ``actor_ref`` lookup, shared
+    by every public collective.  On the local path the ``LocalActorRef`` is
+    cached (bounded, local-only); when no live local generation token is
+    registered (monkeypatched tests, remote callers, after full teardown) the
+    lookup is performed directly with no cache involvement.
+    """
+    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
+    generation = _rank_actor_generations.get(address)
+    if generation is None:
+        return await actor_ref(address=address, uid=_RANK_ACTOR_UID)
+    loop = asyncio.get_running_loop()
+    context = get_context()
+    cached = _cache_lookup_rank_actor_ref(loop, context, address, generation)
+    if cached is not None:
+        return cached
+    ref = await actor_ref(address=address, uid=_RANK_ACTOR_UID)
+    # Cache only local references: an RPC ActorRef may be invalidated in another
+    # process without this process noticing (no cross-process invalidation).
+    if isinstance(ref, LocalActorRef):
+        _cache_store_rank_actor_ref(loop, context, address, generation, ref)
+    return ref
+
+
+async def _to_thread(fn, *args, **kwargs):
+    """``asyncio.to_thread`` whose blocking call is awaited even if cancelled.
+
+    Used for the blocking store rendezvous / full-mesh handshake of init,
+    reinitialize and new_group (C++ releases the GIL for native stores).  If the
+    awaiting task is cancelled while the thread still runs, wait for the thread
+    to finish before propagating ``CancelledError`` so the caller's rollback
+    runs after the session/group has actually been built or failed (plain
+    ``asyncio.to_thread`` cannot be interrupted and would leave the thread
+    racing the rollback).
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(fn, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            await task
+        except BaseException:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +438,29 @@ class RankActor(Actor):
             pg_options=self._pg_options,
         )
 
+    def _ensure_device_context(self) -> None:
+        """Re-apply the CUDA device on the actor loop thread after offloaded init.
+
+        Blocking NCCL session/communicator creation runs in a worker thread with
+        its own CUDA device context; CuPy's current device is thread-local, so
+        the event-loop thread is restored to the group's device afterwards.
+        """
+        if self._backend != "nccl" or self._device_id is None:
+            return
+        try:
+            from .backend.nccl_backend import _resolve_cupy_module
+
+            cupy_mod = _resolve_cupy_module(None)
+            cuda = getattr(cupy_mod, "cuda", None)
+            device_cls = getattr(cuda, "Device", None)
+            if device_cls is not None:
+                device_cls(self._device_id).use()
+        except Exception:  # pragma: no cover - mock / no-GPU environments
+            logger.debug(
+                "could not re-apply the CUDA device on the actor loop thread",
+                exc_info=True,
+            )
+
     async def _initialize(self) -> None:
         if self._initialized or self._session is not None:
             raise RuntimeError(
@@ -274,18 +469,32 @@ class RankActor(Actor):
             )
         self._normalize_runtime_args()
 
+        address = getattr(self, "address", None)
+        if isinstance(address, str):
+            # A cached ref from a previous session at this address is stale.
+            _invalidate_rank_actor_ref_cache(address)
+
         written = self.address
         previous = os.environ.get(RANK_ADDRESS_ENV_KEY, None)
         os.environ[RANK_ADDRESS_ENV_KEY] = written
         session: Optional[CollectiveSession] = None
         try:
-            session = self._build_session()
+            # T11: TCPStore rendezvous + connectFullMesh block (peers may still
+            # be starting).  Run them on a thread; C++ releases the GIL for the
+            # native store/full-mesh calls, so the actor event loop stays
+            # responsive while waiting.
+            session = await _to_thread(self._build_session)
             session.track_env(RANK_ADDRESS_ENV_KEY, written, previous)
-            default_pg = session.create_default_group(pg_options=self._pg_options)
+            default_pg = await _to_thread(
+                session.create_default_group, pg_options=self._pg_options
+            )
             self._session = session
             self._initialized = True
             self.name_to_pg = defaultdict(dict)
             self.name_to_pg[self._backend]["default"] = default_pg
+            if isinstance(address, str):
+                _register_rank_actor_generation(address)
+            self._ensure_device_context()
         except BaseException:
             # Roll back partial initialization: close session/store, restore env,
             # leave the actor uninitialized so a retry can succeed.
@@ -343,6 +552,13 @@ class RankActor(Actor):
         await self._initialize()
 
     def _full_teardown(self) -> None:
+        address = getattr(self, "address", None)
+        # T18: invalidate the entry cache and session generation token before
+        # releasing the session, so no caller can keep using a cached reference
+        # to a destroyed/replaced RankActor.
+        _invalidate_rank_actor_ref_cache(
+            address if isinstance(address, str) and address else None
+        )
         session = self._session
         self._session = None
         self._initialized = False
@@ -458,7 +674,25 @@ class RankActor(Actor):
             result.append(r)
         return result
 
-    def new_group(
+    def _new_group_blocking(
+        self,
+        session: CollectiveSession,
+        global_ranks: List[int],
+        pg_options: Optional[ProcessGroup.Options],
+    ) -> Optional[str]:
+        """Blocking part of new_group (store keys + connectFullMesh); runs on a thread."""
+        if len(global_ranks) == self._world:
+            # All ranks: reuse the default group.
+            default_pg = session.create_default_group(pg_options=self._pg_options)
+            self.name_to_pg[self._backend]["default"] = default_pg
+            return "default"
+        name = session.create_subgroup(global_ranks, pg_options=pg_options)
+        if name is None:
+            return None
+        self.name_to_pg[self._backend][name] = session.get(name)
+        return name
+
+    async def new_group(
         self,
         ranks: List[int],
         pg_options: Optional[ProcessGroup.Options] = None,
@@ -470,16 +704,13 @@ class RankActor(Actor):
         if self._rank not in global_ranks:
             # Non-members never touch subgroup keys.
             return None
-        if len(global_ranks) == self._world:
-            # All ranks: reuse the default group.
-            default_pg = session.create_default_group(pg_options=self._pg_options)
-            self.name_to_pg[self._backend]["default"] = default_pg
-            return "default"
-        name = session.create_subgroup(global_ranks, pg_options=pg_options)
-        if name is None:
-            return None
-        self.name_to_pg[self._backend][name] = session.get(name)
-        return name
+        # T11: subgroup store exchange + connectFullMesh block; offload so the
+        # actor event loop (other actors, heartbeats) stays responsive.
+        result = await _to_thread(
+            self._new_group_blocking, session, global_ranks, pg_options
+        )
+        self._ensure_device_context()
+        return result
 
     def destroy_process_group(self, group_name: Optional[str] = None) -> bool:
         """Destroy one subgroup or (``None``/``"default"``) the full session."""
@@ -499,6 +730,25 @@ class RankActor(Actor):
         return bool(dropped)
 
     # -- collectives -------------------------------------------------------
+    async def _run_on_gloo_executor(
+        self, pg: ProcessGroup, method_name: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        """Run one Gloo collective on the group's ordered executor (T11).
+
+        ``pg.submit(lambda: ...)`` returns an asyncio.Future resolved on this
+        loop once the blocking native call returns on the dedicated worker
+        thread, so the actor event loop stays responsive.  The closure together
+        with its arguments is kept alive by the work item until the native call
+        actually completes, even if the awaiting caller is cancelled (FIFO is
+        preserved and later items still run strictly after it).  Lightweight
+        fake PGs used by unit tests have no executor: fall back to a direct
+        synchronous call.
+        """
+        submit = getattr(pg, "submit", None)
+        if callable(submit):
+            return await submit(lambda: getattr(pg, method_name)(*args, **kwargs))
+        return getattr(pg, method_name)(*args, **kwargs)
+
     def _pg_for(self, op: str, pg_name: str) -> ProcessGroup:
         name = normalize_group_name(pg_name, op=op)
         if self._session is not None:
@@ -512,7 +762,7 @@ class RankActor(Actor):
         # (for example after a full destroy_process_group()).
         return self._require_session(op).get(name)
 
-    def reduce(
+    async def reduce(
         self,
         send_data: Any,
         recv_data: Any,
@@ -528,18 +778,12 @@ class RankActor(Actor):
         )
         pg = self._pg_for("reduce", pg_name)
         if self._backend == "gloo":
-            pg.reduce(send_data, recv_data, op=op, root=root, tag=tag)
-        else:
-            pg.reduce(
-                send_data,
-                recv_data,
-                op=op,
-                root=root,
-                stream=stream,
-                tag=tag,
+            return await self._run_on_gloo_executor(
+                pg, "reduce", send_data, recv_data, op=op, root=root, tag=tag
             )
+        pg.reduce(send_data, recv_data, op=op, root=root, stream=stream, tag=tag)
 
-    def allreduce(
+    async def allreduce(
         self,
         send_data: Any,
         recv_data: Any,
@@ -556,20 +800,25 @@ class RankActor(Actor):
         algorithm = validate_algorithm(algorithm, self._backend, op="allreduce")
         pg = self._pg_for("allreduce", pg_name)
         if self._backend == "gloo":
-            pg.allreduce(
-                send_data, recv_data, op=op, algorithm=algorithm, tag=tag
-            )
-        else:
-            pg.allreduce(
+            return await self._run_on_gloo_executor(
+                pg,
+                "allreduce",
                 send_data,
                 recv_data,
                 op=op,
                 algorithm=algorithm,
-                stream=stream,
                 tag=tag,
             )
+        pg.allreduce(
+            send_data,
+            recv_data,
+            op=op,
+            algorithm=algorithm,
+            stream=stream,
+            tag=tag,
+        )
 
-    def gather(
+    async def gather(
         self,
         send_data: Any,
         recv_data: Any,
@@ -584,11 +833,12 @@ class RankActor(Actor):
         )
         pg = self._pg_for("gather", pg_name)
         if self._backend == "gloo":
-            pg.gather(send_data, recv_data, root=root, tag=tag)
-        else:
-            pg.gather(send_data, recv_data, root=root, stream=stream, tag=tag)
+            return await self._run_on_gloo_executor(
+                pg, "gather", send_data, recv_data, root=root, tag=tag
+            )
+        pg.gather(send_data, recv_data, root=root, stream=stream, tag=tag)
 
-    def allgather(
+    async def allgather(
         self,
         send_data: Any,
         recv_data: Any,
@@ -602,11 +852,12 @@ class RankActor(Actor):
         )
         pg = self._pg_for("allgather", pg_name)
         if self._backend == "gloo":
-            pg.allgather(send_data, recv_data, tag=tag)
-        else:
-            pg.allgather(send_data, recv_data, stream=stream, tag=tag)
+            return await self._run_on_gloo_executor(
+                pg, "allgather", send_data, recv_data, tag=tag
+            )
+        pg.allgather(send_data, recv_data, stream=stream, tag=tag)
 
-    def scatter(
+    async def scatter(
         self,
         send_data: Optional[List[Any]],
         recv_data: Any,
@@ -621,11 +872,12 @@ class RankActor(Actor):
         )
         pg = self._pg_for("scatter", pg_name)
         if self._backend == "gloo":
-            pg.scatter(send_data, recv_data, root=root, tag=tag)
-        else:
-            pg.scatter(send_data, recv_data, root=root, stream=stream, tag=tag)
+            return await self._run_on_gloo_executor(
+                pg, "scatter", send_data, recv_data, root=root, tag=tag
+            )
+        pg.scatter(send_data, recv_data, root=root, stream=stream, tag=tag)
 
-    def reduce_scatter(
+    async def reduce_scatter(
         self,
         send_data: Any,
         recv_data: Any,
@@ -642,20 +894,25 @@ class RankActor(Actor):
         inplace = validate_inplace(inplace, self._backend, op="reduce_scatter")
         pg = self._pg_for("reduce_scatter", pg_name)
         if self._backend == "gloo":
-            pg.reduce_scatter(
-                send_data, recv_data, recv_elems, op=op, inplace=inplace
-            )
-        else:
-            pg.reduce_scatter(
+            return await self._run_on_gloo_executor(
+                pg,
+                "reduce_scatter",
                 send_data,
                 recv_data,
                 recv_elems,
                 op=op,
-                stream=stream,
                 inplace=inplace,
             )
+        pg.reduce_scatter(
+            send_data,
+            recv_data,
+            recv_elems,
+            op=op,
+            stream=stream,
+            inplace=inplace,
+        )
 
-    def alltoall(
+    async def alltoall(
         self,
         send_data: Any,
         recv_data: Any,
@@ -669,11 +926,12 @@ class RankActor(Actor):
         )
         pg = self._pg_for("alltoall", pg_name)
         if self._backend == "gloo":
-            pg.alltoall(send_data, recv_data, tag=tag)
-        else:
-            pg.alltoall(send_data, recv_data, stream=stream, tag=tag)
+            return await self._run_on_gloo_executor(
+                pg, "alltoall", send_data, recv_data, tag=tag
+            )
+        pg.alltoall(send_data, recv_data, stream=stream, tag=tag)
 
-    def broadcast(
+    async def broadcast(
         self,
         send_data: Any,
         recv_data: Any,
@@ -688,9 +946,10 @@ class RankActor(Actor):
         )
         pg = self._pg_for("broadcast", pg_name)
         if self._backend == "gloo":
-            pg.broadcast(send_data, recv_data, root, tag=tag)
-        else:
-            pg.broadcast(send_data, recv_data, root, stream=stream, tag=tag)
+            return await self._run_on_gloo_executor(
+                pg, "broadcast", send_data, recv_data, root, tag=tag
+            )
+        pg.broadcast(send_data, recv_data, root, stream=stream, tag=tag)
 
 
 # ---------------------------------------------------------------------------
@@ -786,10 +1045,10 @@ async def destroy_process_group(
     ``init_process_group`` again (same or different port).
     """
     name = normalize_group_name(group_name, op="destroy_process_group")
-    address = address or os.environ.get(RANK_ADDRESS_ENV_KEY, None)
     if address is None:
-        raise RuntimeError(INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid="RankActor")
+        ref = await _get_rank_actor_ref()
+    else:
+        ref = await actor_ref(address=address, uid=_RANK_ACTOR_UID)
     return await ref.destroy_process_group(name)
 
 
@@ -815,10 +1074,7 @@ async def new_group(
     Returns:
         The group handle for members, or ``None`` for non-members.
     """
-    address = os.environ.get(RANK_ADDRESS_ENV_KEY, None)
-    if address is None:
-        raise RuntimeError(INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid="RankActor")
+    ref = await _get_rank_actor_ref()
     return await ref.new_group(ranks, pg_options)
 
 
@@ -853,8 +1109,7 @@ async def reduce(
     must invoke matched collectives with consistent metadata.
     """
     group_name = normalize_group_name(group_name, op="reduce")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.reduce(
         send_data,
         recv_data,
@@ -893,8 +1148,7 @@ async def allreduce(
             chooses its own algorithm; BCUBE raises ``NotImplementedError``.
     """
     group_name = normalize_group_name(group_name, op="allreduce")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid="RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.allreduce(
         send_data,
         recv_data,
@@ -926,8 +1180,7 @@ async def gather(
         stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     group_name = normalize_group_name(group_name, op="gather")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.gather(
         send_data,
         recv_data,
@@ -956,8 +1209,7 @@ async def allgather(
         stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     group_name = normalize_group_name(group_name, op="allgather")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.allgather(
         send_data,
         recv_data,
@@ -989,8 +1241,7 @@ async def scatter(
         stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     group_name = normalize_group_name(group_name, op="scatter")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.scatter(
         send_data,
         recv_data,
@@ -1026,8 +1277,7 @@ async def reduce_scatter(
             ``True`` raises ``NotImplementedError`` on NCCL.
     """
     group_name = normalize_group_name(group_name, op="reduce_scatter")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.reduce_scatter(
         send_data,
         recv_data,
@@ -1061,8 +1311,7 @@ async def alltoall(
         stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     group_name = normalize_group_name(group_name, op="alltoall")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.alltoall(
         send_data,
         recv_data,
@@ -1093,8 +1342,7 @@ async def broadcast(
         stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     group_name = normalize_group_name(group_name, op="broadcast")
-    address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await _get_rank_actor_ref()
     await ref.broadcast(
         send_data,
         recv_data,

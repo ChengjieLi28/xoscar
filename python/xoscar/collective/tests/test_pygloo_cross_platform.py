@@ -248,8 +248,10 @@ def worker_allgatherv_counts(rank, port):
     local = counts[rank]
     send = (rank + 1) * 10 + np.arange(local, dtype=np.int32)
     recv = np.full(total, -1, dtype=np.int32)
+    # T17a binding contract: with explicit ``counts``, ``size`` is the local
+    # send element count (== counts[rank]); recv receives sum(counts).
     xp.allgatherv(
-        r.context, send.ctypes.data, recv.ctypes.data, total, _dt(), 0, counts
+        r.context, send.ctypes.data, recv.ctypes.data, local, _dt(), 0, counts
     )
     expected = np.concatenate(
         [(i + 1) * 10 + np.arange(counts[i], dtype=np.int32) for i in range(3)]
