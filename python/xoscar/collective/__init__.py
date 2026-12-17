@@ -19,6 +19,7 @@ from .core import (
     allreduce,
     alltoall,
     broadcast,
+    destroy_process_group,
     gather,
     init_process_group,
     new_group,
@@ -27,10 +28,12 @@ from .core import (
     scatter,
 )
 from .process_group import ProcessGroup, ProcessGroupGloo, ProcessGroupNCCL
+from .session import CollectiveSession
 
 __all__ = [
     "AllReduceAlgorithm",
     "CollectiveReduceOp",
+    "CollectiveSession",
     "ProcessGroup",
     "ProcessGroupGloo",
     "ProcessGroupNCCL",
@@ -39,6 +42,7 @@ __all__ = [
     "allreduce",
     "alltoall",
     "broadcast",
+    "destroy_process_group",
     "gather",
     "init_process_group",
     "new_group",

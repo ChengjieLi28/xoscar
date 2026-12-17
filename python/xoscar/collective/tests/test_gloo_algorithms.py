@@ -59,7 +59,7 @@ def _free_port():
         return sock.getsockname()[1]
 
 
-def _make_pg(rank, world_size, port, group_name=None):
+def _make_pg(rank, world_size, port, group_name=None, *, session=None, global_ranks=None):
     from ..process_group import ProcessGroup, ProcessGroupGloo
 
     options = ProcessGroup.Options()
@@ -71,6 +71,8 @@ def _make_pg(rank, world_size, port, group_name=None):
         world_size,
         group_name=group_name,
         pg_options=options,
+        session=session,
+        global_ranks=global_ranks,
     )
 
 
@@ -260,7 +262,16 @@ def _subgroup_body(rank, world_size, port):
     # Subgroup of global ranks [0, 1] (group-local ranks 0 and 1), while rank 2
     # is not a member.  Both algorithms must work inside the subgroup.
     if rank < 2:
-        pg_sub = _make_pg(rank, 2, port, group_name="sub01")
+        # A directly constructed ProcessGroupGloo owns its store/session.  For
+        # a second group in the same process, share the default group's
+        # session (this is what RankActor does for new_group()).
+        pg_sub = _make_pg(
+            rank,
+            2,
+            port,
+            group_name="sub01",
+            session=pg_default._session,
+        )
         # RING -> 1+2=3; BCUBE -> 10+20=30 (tagged).
         for algorithm, expected in (
             (AllReduceAlgorithm.RING, 3),
