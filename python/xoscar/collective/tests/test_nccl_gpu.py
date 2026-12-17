@@ -43,8 +43,29 @@ from ..common import (
 pytestmark = pytest.mark.cuda
 
 
-def _require_cupy_nccl():
-    """Skip with an explicit runtime-capability reason when GPU/NCCL is absent."""
+#: NCCL 2.32 is the first release with ``NCCL_MULTI_RANK_GPU_ENABLE`` (needed
+#: when several ranks share one physical GPU).  Used as a conservative gate
+#: for the single-GPU multi-rank tests; 2.30.7 in the vllm venv lacked it.
+_MULTI_RANK_ONE_GPU_MIN_NCCL_VERSION = 23200
+
+
+def _nccl_get_version(nccl_mod):
+    get_version = getattr(nccl_mod, "get_version", None)
+    if callable(get_version):
+        try:
+            return int(get_version())
+        except Exception:  # pragma: no cover - broken binding
+            return None
+    return None
+
+
+def _require_cupy_nccl(min_ranks=2):
+    """Skip with an explicit runtime-capability reason when GPU/NCCL is absent.
+
+    The tests need ``min_ranks`` devices (true multi-GPU), OR a single GPU with
+    an NCCL that supports ``NCCL_MULTI_RANK_GPU_ENABLE`` (``get_version() >=
+    23200``; never inferred from a package/compile-time version alone).
+    """
     try:
         import cupy
         import cupy.cuda.nccl as nccl_mod
@@ -56,12 +77,28 @@ def _require_cupy_nccl():
             raise RuntimeError("cupy.cuda.nccl.available is False")
         if not hasattr(nccl_mod, "NcclCommunicator"):
             raise RuntimeError("cupy.cuda.nccl has no NcclCommunicator")
-        count = cupy.cuda.runtime.getDeviceCount()
+        count = int(cupy.cuda.runtime.getDeviceCount())
     except Exception as e:
         pytest.skip(f"CUDA/NCCL runtime unavailable: {type(e).__name__}: {e}")
     if count < 1:
         pytest.skip("No CUDA device available for real NCCL tests")
-    return cupy
+    version = _nccl_get_version(nccl_mod)
+    if count >= min_ranks or (
+        version is not None and version >= _MULTI_RANK_ONE_GPU_MIN_NCCL_VERSION
+    ):
+        return cupy
+    pytest.skip(
+        f"needs >= {min_ranks} CUDA devices for multi-GPU NCCL, or a single GPU "
+        f"with NCCL >= 2.32 (NCCL_MULTI_RANK_GPU_ENABLE; runtime get_version() >= "
+        f"{_MULTI_RANK_ONE_GPU_MIN_NCCL_VERSION}, e.g. 2.22.3 on gpu-t4 does not); "
+        f"found {count} device(s), NCCL get_version()={version}"
+    )
+
+
+def _devices_for_ranks(cupy, world):
+    """Rank i -> device id: distinct GPUs when available, else all device 0."""
+    count = int(cupy.cuda.runtime.getDeviceCount())
+    return [i if count >= world else 0 for i in range(world)]
 
 
 def _free_port():
@@ -78,21 +115,37 @@ def _free_port():
 class NcclGpuWorker(Actor):
     """Per-rank worker actor: real RankActor session + real NCCL communicators."""
 
-    def __init__(self, rank, world):
+    def __init__(self, rank, world, device=None):
         self._rank = rank
         self._world = world
+        self._device = None if device is None else int(device)
+
+    def _activate_device(self):
+        """Make this rank's CUDA device current on the actor's event-loop thread.
+
+        Multi-GPU: rank i uses device i.  Single-GPU multi-rank: every rank uses
+        device 0 with NCCL_MULTI_RANK_GPU_ENABLE=1.
+        """
+        import cupy as cp
+
+        if self._device is None:
+            count = int(cp.cuda.runtime.getDeviceCount())
+            self._device = self._rank if count >= self._world else 0
+        cp.cuda.Device(self._device).use()
+        return cp
 
     async def init(self, port, timeout=240.0):
         os.environ[RENDEZVOUS_MASTER_IP_ENV_KEY] = "127.0.0.1"
         os.environ[RENDEZVOUS_MASTER_PORT_ENV_KEY] = str(port)
         os.environ["NCCL_MULTI_RANK_GPU_ENABLE"] = "1"
+        cp = self._activate_device()
         from ..core import init_process_group
 
         await init_process_group(
             self._rank,
             self._world,
             "nccl",
-            device_id=0,
+            device_id=self._device,
             address=self.address,
             timeout=timeout,
         )
@@ -114,7 +167,7 @@ class NcclGpuWorker(Actor):
         return await new_group(ranks, opts)
 
     async def allreduce_smoke(self):
-        import cupy as cp
+        cp = self._activate_device()
 
         from ..core import allreduce
 
@@ -132,7 +185,7 @@ class NcclGpuWorker(Actor):
 
     async def default_suite(self):
         """All eight public collectives on the default group (world = self._world)."""
-        import cupy as cp
+        cp = self._activate_device()
 
         from ..core import (
             allgather,
@@ -318,12 +371,12 @@ class NcclGpuWorker(Actor):
                         src,
                         got3,
                     )
-        cp.cuda.Device(0).synchronize()
+        cp.cuda.Device(self._device).synchronize()
         return {"rank": r, "world": P, "ops": 8}
 
     async def stream_suite(self):
         """T12: non-blocking stream + CUDA event dependency chain (input -> comm -> consumer)."""
-        import cupy as cp
+        cp = self._activate_device()
 
         from ..core import allreduce, broadcast
 
@@ -379,12 +432,12 @@ class NcclGpuWorker(Actor):
             raise AssertionError("accepted a non-Stream object as stream")
         except TypeError:
             pass
-        cp.cuda.Device(0).synchronize()
+        cp.cuda.Device(self._device).synchronize()
         return "stream-ok"
 
     async def subgroup_suite(self, group_name, members, root):
         """Collectives on a real subgroup (group-local ranks/root; non-prefix global ranks)."""
-        import cupy as cp
+        cp = self._activate_device()
 
         from ..core import allgather, allreduce, alltoall, broadcast, reduce_scatter
 
@@ -452,7 +505,7 @@ class NcclGpuWorker(Actor):
             np.arange(2 * P, dtype=np.int32) + 100 * src for src in range(P)
         )
         assert np.array_equal(cp.asnumpy(recv_rs), total[2 * grank : 2 * grank + 2])
-        cp.cuda.Device(0).synchronize()
+        cp.cuda.Device(self._device).synchronize()
         return {"rank": self._rank, "grank": grank, "group": group_name}
 
 
@@ -474,21 +527,28 @@ async def _setup_gpu_pool(n, port):
     return pool, addrs[:n]
 
 
-async def _make_gpu_workers(ctx, addrs, world):
+async def _make_gpu_workers(ctx, addrs, world, devices=None):
     return [
-        await ctx.create_actor(NcclGpuWorker, i, world, address=addrs[i])
+        await ctx.create_actor(
+            NcclGpuWorker,
+            i,
+            world,
+            None if devices is None else devices[i],
+            address=addrs[i],
+        )
         for i in range(world)
     ]
 
 
 @pytest.mark.asyncio
 async def test_nccl_gpu_2rank_default_eight_ops_stream_and_reinit():
-    _require_cupy_nccl()
+    cupy = _require_cupy_nccl(2)
+    devices = _devices_for_ranks(cupy, 2)
     port = _free_port()
     pool, addrs = await _setup_gpu_pool(2, port)
     async with pool:
         ctx = get_context()
-        workers = await _make_gpu_workers(ctx, addrs, 2)
+        workers = await _make_gpu_workers(ctx, addrs, 2, devices)
         assert await asyncio.gather(*[w.init(port, timeout=240) for w in workers]) == [
             "ok",
             "ok",
@@ -511,12 +571,13 @@ async def test_nccl_gpu_2rank_default_eight_ops_stream_and_reinit():
 
 @pytest.mark.asyncio
 async def test_nccl_gpu_3rank_subgroups_overlap_and_recreate():
-    _require_cupy_nccl()
+    cupy = _require_cupy_nccl(3)
+    devices = _devices_for_ranks(cupy, 3)
     port = _free_port()
     pool, addrs = await _setup_gpu_pool(3, port)
     async with pool:
         ctx = get_context()
-        workers = await _make_gpu_workers(ctx, addrs, 3)
+        workers = await _make_gpu_workers(ctx, addrs, 3, devices)
         assert await asyncio.gather(*[w.init(port, timeout=240) for w in workers]) == [
             "ok",
             "ok",
