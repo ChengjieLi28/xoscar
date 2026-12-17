@@ -244,3 +244,193 @@ top-level API.  ``counts[i]`` is the element count contributed by group rank
 receive buffer holds ``sum(counts)`` elements, concatenated in group-rank
 order.  Counts must match on every rank, be non-negative ints <= ``INT32_MAX``
 and satisfy ``sum(counts) == recv.size`` and ``send.size == counts[rank]``.
+
+Groups, ownership and teardown (T15)
+------------------------------------
+
+A ``RankActor`` (created by ``init_process_group``) owns a single
+``CollectiveSession``: one C++ host ``TCPStore`` (global rank 0 is the server),
+a session nonce, the group registry and per-group-name generation counters.
+One session is shared by the default group and every subgroup created with
+``new_group``; closing a subgroup never closes the store or other groups.
+
+.. code-block:: python
+
+    port = ...
+    await init_process_group(rank, world_size, backend="gloo")
+    sub = await new_group([0, 2])              # None for non-members
+    ...
+    await destroy_process_group(sub)            # close only that subgroup (bool)
+    await destroy_process_group()               # full session teardown (None/'default')
+    await init_process_group(rank, world_size)  # re-initialise the same actor/port
+
+* ``new_group(ranks, pg_options=None)`` must be called in the same order on all
+  ranks.  Ranks are sorted to form group-local ranks; the group handle is
+  reused while that member set is alive.  A full-member group returns
+  ``"default"``; non-members get ``None`` and never participate in the
+  subgroup's store keys or NCCL unique-ID exchange.
+* ``destroy_process_group(None | "default")`` tears down subgroups first (in
+  reverse creation order), then the default group, pending work, the executor,
+  the workspace, the store and the session.  ``COLLECTIVE_RANK_ADDRESS`` is
+  restored only if it is still the value this session wrote; a preset value is
+  preserved.  ``COLLECTIVE_MASTER_IP``/``COLLECTIVE_MASTER_PORT`` are never
+  modified.  After a full destroy the actor stays registered but uninitialized:
+  calling ``init_process_group`` again re-initialises it (same or a new port,
+  e.g. after changing ``COLLECTIVE_MASTER_PORT`` or passing
+  ``pg_options.master_port``).
+* ``destroy_process_group(<subgroup>)`` is idempotent: it returns ``True`` for
+  members, ``False`` for non-members or an already-destroyed/unknown group.
+  Every member should call it in the same order.
+* ``init_process_group(..., *, pg_options=None, timeout=None)`` accepts a
+  keyword-only rendezvous timeout (seconds): explicit ``timeout`` >
+  ``pg_options.timeout`` > env ``COLLECTIVE_TIMEOUT`` > 300 s.  It bounds the
+  host-store wait (NCCL unique-ID exchange, missing members) and the Gloo
+  context timeout.  A missing member or an occupied port fails with a clear
+  error within that bound and rolls back the partial session so a retry works.
+* ``ProcessGroupGloo``/``ProcessGroupNCCL`` can still be constructed directly
+  for tests: a directly constructed Gloo group owns a standalone session/store
+  (call ``pg.close()``; share ``session=`` for additional groups in the same
+  process).  ``pg.close()`` is idempotent and drains the executor before
+  closing the Gloo context / NCCL communicator.
+* NCCL unique IDs are exchanged through the session host store under
+  ``xoscar/<nonce>/<backend>/<member fingerprint>/g<generation>/nccl_id``;
+  each attempt consumes a generation, so a failed/recreated group never reuses
+  a stale ID.  There is no world-size barrier in subgroup creation.
+
+Gloo off-loop execution, ordering and cancellation (T11)
+--------------------------------------------------------
+
+Each Gloo process group owns a dedicated ordered worker thread
+(``xoscar.collective.execution.SerialExecutor``).  ``RankActor``'s Gloo methods
+are ``async``: they validate arguments, enqueue the blocking native call on
+that group's worker and await its real completion.  The actor event loop (and
+other actors in the same process) keep running while a collective blocks.
+
+* **FIFO per group**: operations of one group execute in submission order, so
+  tags/contexts stay matched and the group's scratch workspace is never reused
+  by a later call before the previous native call has returned.  Different
+  groups have separate contexts and workers and may progress independently.
+* **Cancellation** (``asyncio.wait_for`` / ``task.cancel()``): an operation
+  cancelled while still queued is never executed and does not delay the next
+  item.  An operation that has already entered the native call cannot be
+  interrupted: it runs to completion holding its buffers/workspace, later
+  operations of that group still run after it, and the awaiting caller sees
+  ``CancelledError`` (the discarded result is not delivered).  Applying a
+  timeout therefore bounds the caller, not necessarily the in-flight native
+  call; use a matched timeout on every rank or tear the group/session down.
+* **Shutdown**: ``destroy_process_group`` / ``pg.close(timeout)`` stop new
+  submissions and drain queued/in-flight work before closing native resources;
+  if a drain times out, the in-flight call keeps owning its buffers and the
+  teardown is reported.  Direct synchronous ``ProcessGroupGloo`` calls remain
+  synchronous and do not use the worker thread.
+* Blocking rendezvous (store creation, nonce/ID exchange, Gloo full-mesh) for
+  ``init_process_group``/``new_group`` is also run off the actor event loop.
+  Native-store ``connectFullMesh`` and TCPStore blocking calls release the GIL;
+  Python-callback stores (``CustomStore``) keep the GIL because they re-enter
+  Python.
+
+Streams, CUDA events and completion (T12)
+-----------------------------------------
+
+For NCCL, ``stream`` selects the CUDA stream used for the collective and any
+internal copies.  ``None`` (the default, kept for backward compatibility) is
+``cupy.cuda.Stream.null``; pass ``cupy.cuda.get_current_stream()`` if the
+caller wants its current stream.  A non-``Stream`` object or a stream on a
+different device raises ``TypeError``/``ValueError``; it is never silently
+replaced.  All arrays must live on the group's device.
+
+NCCL calls are **enqueued**, not synchronized: ``await allreduce(...)`` returns
+after enqueueing.  Establish producer/consumer dependencies with CUDA events
+(the same pattern works across streams and processes); keep buffers and stream
+alive until the operation has completed on the device:
+
+.. code-block:: python
+
+    prod = cp.cuda.Stream(non_blocking=True)
+    comm = cp.cuda.Stream(non_blocking=True)
+    cons = cp.cuda.Stream(non_blocking=True)
+    ev_in, ev_out = cp.cuda.Event(), cp.cuda.Event()
+
+    with prod:
+        send = cp.full((16,), rank + 1, dtype=cp.float32)
+        send *= 2.0
+        ev_in.record()
+    comm.wait_event(ev_in)                     # communication waits for input
+
+    recv = cp.zeros((16,), dtype=cp.float32)
+    await allreduce(send, recv, stream=comm)   # enqueue only
+    ev_out.record(comm)
+
+    cons.wait_event(ev_out)                    # consumer waits for output
+    with cons:
+        result = cp.asnumpy(recv)
+
+No device-wide synchronization is performed per collective.  Internally, all
+helper work (self-slice copies for gather/scatter/alltoall, broadcast copies
+when needed) runs on the selected stream under the group's device context; no
+device/stream context leaks across ``await``.  On ``close()`` the group
+synchronizes the streams it used before destroying the communicator.  The
+caller must keep send/recv arrays referenced until the device work completes.
+Gloo is synchronous/host-only; passing a non-``None`` stream raises
+``ValueError``.
+
+Scratch workspace and in-place reduce_scatter (T08)
+---------------------------------------------------
+
+Gloo ``reduce`` (non-root scratch) and ``reduce_scatter`` (working copy) lease
+scratch memory from a per-group ``xp.Workspace`` instead of allocating a fresh
+vector per call.  Buffers are reused by capacity (no zero-initialisation), are
+never shared between concurrent leases, and retained memory is bounded
+(defaults: 64 MiB and 4 buffers per group; larger buffers are freed on
+release).  ``pg.workspace_stats`` reports ``allocs``, ``reuses``, ``releases``,
+``retained_bytes``, ``peak_retained_bytes``, ``peak_allocated_bytes`` and
+``buffers``; ``pg.close()`` clears the pool.  The default ``reduce_scatter``
+path never modifies ``send_data``.
+
+``reduce_scatter(..., inplace=True)`` (Gloo only) is the explicit zero-copy
+path: ``recv_data`` must be exactly the rank's contiguous slice of
+``send_data``: ``recv_data is send_data[sum(counts[:rank]):sum(counts[:rank+1])]``
+(same pointer/dtype/size).  The algorithm runs directly on ``send_data``; the
+whole send buffer may be overwritten, and the result is moved (overlap-safe,
+own chunk only) into that slice.  No full-size input copy or workspace lease is
+used.  Any other alias or ``recv_data`` layout is rejected before the native
+call.  ``inplace=True`` with NCCL raises ``NotImplementedError``; pass separate
+send/recv buffers there.
+
+NCCL data path notes (T05/T06/T09/T10/T13/T14)
+----------------------------------------------
+
+* Default and subgroup NCCL groups use the same adapter and data path: each
+  group owns one ``NcclCommunicator``; the only differences are ordered
+  ``global_ranks`` (for group-local ranks/roots) and its store-key namespace.
+  The old ``cupyx.distributed`` private-store backend is not used.
+* ``broadcast`` passes the root's real send pointer (or the receive pointer
+  when ``send_data=None``) and the receiver's pointer to a single communicator
+  call: no content comparison, no extra copy, and bit patterns such as
+  ``-0.0``/NaN payloads are preserved.
+* ``scatter`` on root accepts either a list of ``group_size`` equal arrays or
+  one C-contiguous array with ``shape[0] == group_size``; pointers are formed
+  as ``base + peer * chunk_bytes``.  Non-root ranks only prepare their receive
+  buffer (``send_data`` may be ``None``/``[]``) and allocate no ``P*N`` block.
+  ``cupy.concatenate`` is not used.
+* ``gather``, ``scatter`` and ``alltoall`` use grouped send/recv with
+  ``groupStart``/``groupEnd`` protected by a context manager (``groupEnd``
+  runs once and the original exception is preserved).  If a partial enqueue
+  fails the group is marked failed and aborted when supported; later calls on
+  it raise a clear ``RuntimeError``.  Alltoall prefers a native binding when
+  the installed CuPy communicator actually exposes one (runtime capability
+  probe; override with env ``XOSCAR_NCCL_ALLTOALL=auto|native|grouped``),
+  otherwise it uses the grouped send/recv fallback.
+* NCCL ``reduce_scatter`` requires equal counts on all ranks; unequal counts
+  are rejected before enqueueing (Gloo supports unequal counts on Linux).
+  Supported NCCL reduce ops are ``SUM/PRODUCT/MIN/MAX`` only.  Host NumPy
+  arrays are rejected on NCCL (no implicit copy); CuPy arrays are rejected on
+  Gloo.
+* On a single GPU, NCCL 2.32+ (verified with 2.32.7) supports multi-rank
+  testing with ``NCCL_MULTI_RANK_GPU_ENABLE=1`` and all ranks using device 0;
+  NCCL 2.22.3 (the CI gpu-t4 pin) does not, so the GPU tests skip with an
+  explicit runtime-capability reason there unless two GPUs are visible.  This
+  validates identity, data paths, streams and lifecycle; it is not a substitute
+  for true multi-GPU topology testing.  On native Windows there is no NCCL
+  backend; use Gloo/libuv there.
+

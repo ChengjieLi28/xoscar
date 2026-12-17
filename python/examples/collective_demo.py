@@ -193,11 +193,17 @@ class NcclDemoActor(Actor):
         # Do not hold the stream context across awaits; pass it explicitly.
         send = cp.asarray([self._rank + 1, self._rank + 2], dtype=cp.float32)
         recv = cp.zeros(2, dtype=cp.float32)
-        await allreduce(send, recv, group_name="default", stream=stream)
-
         root = 0
         bsend = cp.asarray([5.0, 6.0], dtype=cp.float32) if self._rank == root else cp.zeros(2, dtype=cp.float32)
         brecv = cp.zeros(2, dtype=cp.float32)
+        # Producer work above ran on the current (null) stream.  Record an event
+        # and make the communication stream wait for it, so the non-blocking
+        # stream never reads the inputs before they are ready.
+        ready = cp.cuda.Event()
+        ready.record()
+        stream.wait_event(ready)
+        await allreduce(send, recv, group_name="default", stream=stream)
+
         # Explicit non-blocking stream on the same stream keeps ordering:
         # allreduce -> broadcast are enqueued in order.
         await broadcast(bsend, brecv, root=root, group_name="default", stream=stream)
