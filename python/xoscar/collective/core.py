@@ -11,14 +11,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-import hashlib
+import logging
+import numbers
 import os
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 from .. import Actor, actor_ref
 from ..context import get_context
-from ..utils import lazy_import
+from ..errors import ActorNotExist
 from .common import (
     COLLECTIVE_DEVICE_ID_ENV_KEY,
     INVOKE_ERROR_MESSAGE,
@@ -27,9 +28,101 @@ from .common import (
     CollectiveReduceOp,
 )
 from .process_group import ProcessGroup, ProcessGroupGloo, ProcessGroupNCCL
-from .utils import get_rank_address_via_env
+from .session import CollectiveSession, resolve_master_address, resolve_timeout
+from .utils import (
+    get_rank_address_via_env,
+    normalize_group_name,
+    validate_stream,
+)
 
-cupy = lazy_import("cupy")
+logger = logging.getLogger(__name__)
+
+_MISSING = object()
+
+
+# ---------------------------------------------------------------------------
+# Argument helpers
+# ---------------------------------------------------------------------------
+def _validate_rank_world(rank: Any, world_size: Any, *, op: str):
+    if isinstance(world_size, bool) or not isinstance(world_size, numbers.Integral):
+        raise TypeError(
+            f"{op}: argument 'world_size' must be an int >= 1; got "
+            f"{type(world_size).__name__} ({world_size!r})"
+        )
+    world_size = int(world_size)
+    if world_size < 1:
+        raise ValueError(f"{op}: argument 'world_size' must be >= 1; got {world_size}")
+    if isinstance(rank, bool) or not isinstance(rank, numbers.Integral):
+        raise TypeError(
+            f"{op}: argument 'rank' must be an int in [0, {world_size}); got "
+            f"{type(rank).__name__} ({rank!r})"
+        )
+    rank = int(rank)
+    if not 0 <= rank < world_size:
+        raise ValueError(
+            f"{op}: argument 'rank' must be in [0, {world_size}); got {rank}"
+        )
+    return rank, world_size
+
+
+def _validate_backend(backend: Any, *, op: str) -> str:
+    if not isinstance(backend, str):
+        raise TypeError(
+            f"{op}: argument 'backend' must be a str ('gloo' or 'nccl'); got "
+            f"{type(backend).__name__} ({backend!r})"
+        )
+    if backend not in ("gloo", "nccl"):
+        raise NotImplementedError(
+            f"{op}: unsupported backend {backend!r}; supported backends: 'gloo', 'nccl'"
+        )
+    return backend
+
+
+def _resolve_device_id(backend: str, device_id: Any, *, op: str) -> Optional[int]:
+    env_device_id = os.environ.get(COLLECTIVE_DEVICE_ID_ENV_KEY, None)
+    if device_id is None and backend == "nccl" and env_device_id is not None:
+        try:
+            device_id = int(env_device_id)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"{op}: environment variable {COLLECTIVE_DEVICE_ID_ENV_KEY} must be "
+                f"a non-negative int; got {env_device_id!r}"
+            ) from None
+    if device_id is None:
+        if backend == "nccl":
+            raise ValueError(
+                f"{op}: argument 'device_id' must be set (>= 0) when using the nccl "
+                f"backend, or set {COLLECTIVE_DEVICE_ID_ENV_KEY} in the environment"
+            )
+        return None
+    if isinstance(device_id, bool) or not isinstance(device_id, numbers.Integral):
+        raise TypeError(
+            f"{op}: argument 'device_id' must be None or a non-negative int; got "
+            f"{type(device_id).__name__} ({device_id!r})"
+        )
+    device_id = int(device_id)
+    if device_id < 0:
+        raise ValueError(
+            f"{op}: argument 'device_id' must be >= 0; got {device_id}"
+        )
+    return device_id
+
+
+def _validate_timeout_options(timeout: Any, pg_options: Any, *, op: str) -> None:
+    # Validate eagerly so bad values fail before any actor/store work.
+    resolve_timeout(timeout, pg_options, op=op)
+
+
+def _check_nccl_available(op: str) -> None:
+    """Fail early (before creating store/actor) when CuPy/NCCL is unusable."""
+    try:
+        from .backend.nccl_backend import _resolve_cupy_module, _resolve_nccl_module
+
+        _resolve_nccl_module(_resolve_cupy_module(None))
+    except Exception as e:
+        raise RuntimeError(
+            f"{op}: the nccl backend is unavailable in this environment: {e}"
+        ) from e
 
 
 class RankActor(Actor):
@@ -40,47 +133,171 @@ class RankActor(Actor):
         backend: str = "gloo",
         device_id: Optional[int] = None,
         pg_options: Optional[ProcessGroup.Options] = None,
+        timeout: Optional[float] = None,
     ):
-        assert backend == "gloo" or (
-            backend == "nccl" and cupy is not None
-        ), "cupy is required when using nccl as backend."
-        self._rank = rank
-        self._device_id = device_id
-        self._world = world
+        _validate_rank_world(rank, world, op="RankActor")
+        _validate_backend(backend, op="RankActor")
+        if device_id is not None:
+            if isinstance(device_id, bool) or not isinstance(device_id, numbers.Integral):
+                raise TypeError(
+                    f"RankActor: argument 'device_id' must be None or a non-negative "
+                    f"int; got {type(device_id).__name__} ({device_id!r})"
+                )
+            if int(device_id) < 0:
+                raise ValueError(
+                    f"RankActor: argument 'device_id' must be >= 0; got {device_id}"
+                )
+        _validate_timeout_options(timeout, pg_options, op="RankActor")
+        self._rank = int(rank)
+        self._device_id = None if device_id is None else int(device_id)
+        self._world = int(world)
         self._backend = backend
         self.name_to_pg: Dict[str, Dict[str, "ProcessGroup"]] = defaultdict(dict)
         self._pg_options = pg_options
+        self._timeout = timeout
+        self._session: Optional[CollectiveSession] = None
+        self._initialized = False
 
     @classmethod
     def default_uid(cls):
         return "RankActor"
 
-    async def __post_create__(self):
-        os.environ[RANK_ADDRESS_ENV_KEY] = self.address
-        _ip = self._get_ip()
-        if self._backend == "gloo":
-            pg = ProcessGroupGloo(
-                _ip,
-                self._rank,
-                self._world,
-                group_name="default",
-                pg_options=self._pg_options,
-            )
-            self.name_to_pg["gloo"]["default"] = pg
-        elif self._backend == "nccl":
-            pg = ProcessGroupNCCL(
-                _ip,
-                self._rank,
-                self._device_id,
-                self._world,
-                pg_options=self._pg_options,
-            )
-            self.name_to_pg["nccl"]["default"] = pg
-        else:
-            raise NotImplementedError("Not impl other backends for now!")
+    # -- lifecycle ---------------------------------------------------------
+    def _get_ip(self) -> str:
+        return self.address.rsplit(":", 1)[0]
 
+    def _normalize_runtime_args(self) -> None:
+        self._rank, self._world = _validate_rank_world(
+            self._rank, self._world, op="RankActor"
+        )
+        self._backend = _validate_backend(self._backend, op="RankActor")
+        _validate_timeout_options(self._timeout, self._pg_options, op="RankActor")
+        self._device_id = _resolve_device_id(
+            self._backend, self._device_id, op="RankActor"
+        )
+        if self._backend == "nccl":
+            _check_nccl_available("RankActor")
+
+    def _build_session(self) -> CollectiveSession:
+        master_ip, master_port = resolve_master_address(
+            self._pg_options, op="init_process_group"
+        )
+        timeout_s = resolve_timeout(
+            self._timeout, self._pg_options, op="init_process_group"
+        )
+        return CollectiveSession(
+            master_ip=master_ip,
+            master_port=master_port,
+            rank=self._rank,
+            world_size=self._world,
+            backend=self._backend,
+            device_id=self._device_id,
+            local_ip=self._get_ip(),
+            timeout=timeout_s,
+            pg_options=self._pg_options,
+        )
+
+    async def _initialize(self) -> None:
+        if self._initialized or self._session is not None:
+            raise RuntimeError(
+                f"RankActor at {getattr(self, 'address', '?')} is already "
+                f"initialized; call destroy_process_group() before initializing again"
+            )
+        self._normalize_runtime_args()
+
+        written = self.address
+        previous = os.environ.get(RANK_ADDRESS_ENV_KEY, None)
+        os.environ[RANK_ADDRESS_ENV_KEY] = written
+        session: Optional[CollectiveSession] = None
+        try:
+            session = self._build_session()
+            session.track_env(RANK_ADDRESS_ENV_KEY, written, previous)
+            default_pg = session.create_default_group(pg_options=self._pg_options)
+            self._session = session
+            self._initialized = True
+            self.name_to_pg = defaultdict(dict)
+            self.name_to_pg[self._backend]["default"] = default_pg
+        except BaseException:
+            # Roll back partial initialization: close session/store, restore env,
+            # leave the actor uninitialized so a retry can succeed.
+            if session is not None:
+                try:
+                    session.close()
+                except Exception:  # pragma: no cover - best effort
+                    logger.exception("failed to roll back collective session")
+                session.restore_env()
+            else:
+                if os.environ.get(RANK_ADDRESS_ENV_KEY) == written:
+                    if previous is _MISSING or previous is None:
+                        os.environ.pop(RANK_ADDRESS_ENV_KEY, None)
+                    else:
+                        os.environ[RANK_ADDRESS_ENV_KEY] = previous
+            self._session = None
+            self._initialized = False
+            self.name_to_pg = defaultdict(dict)
+            raise
+
+    async def __post_create__(self):
+        self.name_to_pg = defaultdict(dict)
+        await self._initialize()
+
+    async def __pre_destroy__(self):
+        try:
+            self._full_teardown()
+        except Exception:  # noqa: BLE001 - never block actor removal
+            logger.exception(
+                "failed to tear down collective session of RankActor at %s",
+                getattr(self, "address", "?"),
+            )
+
+    async def reinitialize(
+        self,
+        rank: int,
+        world: int,
+        backend: str = "gloo",
+        device_id: Optional[int] = None,
+        pg_options: Optional[ProcessGroup.Options] = None,
+        timeout: Optional[float] = None,
+    ):
+        """Re-initialize an actor that was fully torn down by destroy_process_group."""
+        if self._initialized or self._session is not None:
+            raise RuntimeError(
+                f"RankActor at {getattr(self, 'address', '?')} is already "
+                f"initialized; call destroy_process_group() before initializing again"
+            )
+        self._rank = rank
+        self._world = world
+        self._backend = backend
+        self._device_id = device_id
+        self._pg_options = pg_options
+        self._timeout = timeout
+        await self._initialize()
+
+    def _full_teardown(self) -> None:
+        session = self._session
+        self._session = None
+        self._initialized = False
+        self.name_to_pg = defaultdict(dict)
+        if session is None:
+            return
+        try:
+            session.close()
+        finally:
+            session.restore_env()
+
+    def _require_session(self, op: str) -> CollectiveSession:
+        if not self._initialized or self._session is None:
+            raise RuntimeError(
+                f"{op}: RankActor at {getattr(self, 'address', '?')} is not "
+                f"initialized; call init_process_group() first"
+            )
+        return self._session
+
+    # -- introspection -----------------------------------------------------
     def process_group(self, pg_name: str) -> ProcessGroup:
-        return self.name_to_pg[self._backend][pg_name]
+        name = normalize_group_name(pg_name, op="process_group")
+        session = self._require_session("process_group")
+        return session.get(name)
 
     def rank(self) -> int:
         return self._rank
@@ -94,62 +311,129 @@ class RankActor(Actor):
     def backend(self) -> str:
         return self._backend
 
-    def _get_ip(self) -> str:
-        return self.address.rsplit(":", 1)[0]
+    def is_initialized(self) -> bool:
+        return self._initialized
 
-    def _process_group_name(self, ranks: List[int]) -> str:
-        return hashlib.sha1(
-            bytes(self._backend + "_".join(map(str, ranks)), "utf-8")
-        ).hexdigest()
+    def group_names(self) -> List[str]:
+        session = self._session
+        if session is None:
+            return []
+        return list(session.group_names())
+
+    def session_nonce(self) -> Optional[str]:
+        session = self._session
+        return session.nonce if session is not None else None
+
+    def group_info(self, pg_name: str = "default") -> Dict[str, Any]:
+        """Introspection helper: plain-dict description of a live process group."""
+        pg = self.process_group(pg_name)
+        return {
+            "name": pg.name,
+            "type": type(pg).__name__,
+            "rank": pg.rank,
+            "world_size": pg.world_size,
+            "group_size": pg.group_size,
+            "global_ranks": list(pg.global_ranks),
+            "generation": pg.generation,
+            "closed": pg.closed,
+        }
+
+    # -- group management --------------------------------------------------
+    def _normalize_group_ranks(self, ranks: Any) -> List[int]:
+        world = self._world
+        if ranks is None:
+            # Backwards-compatible with the documented "None means all ranks".
+            return list(range(world))
+        if isinstance(ranks, (str, bytes, bytearray, memoryview)):
+            raise TypeError(
+                f"new_group: argument 'ranks' must be a sequence of global ranks "
+                f"in [0, {world}); got {type(ranks).__name__} ({ranks!r})"
+            )
+        try:
+            items = list(ranks)
+        except TypeError:
+            raise TypeError(
+                f"new_group: argument 'ranks' must be a sequence of global ranks "
+                f"in [0, {world}); got {type(ranks).__name__} ({ranks!r})"
+            ) from None
+        if not items:
+            raise ValueError(
+                f"new_group: argument 'ranks' must contain at least one global "
+                f"rank in [0, {world}); got an empty sequence"
+            )
+        if len(items) > world:
+            raise ValueError(
+                f"new_group: argument 'ranks' cannot contain more ranks than "
+                f"world_size = {world}; got {len(items)} ranks ({items!r})"
+            )
+        result: List[int] = []
+        seen = set()
+        for i, r in enumerate(items):
+            if isinstance(r, bool) or not isinstance(r, numbers.Integral):
+                raise TypeError(
+                    f"new_group: argument 'ranks[{i}]' must be an int in [0, {world}); "
+                    f"got {type(r).__name__} ({r!r})"
+                )
+            r = int(r)
+            if not 0 <= r < world:
+                raise ValueError(
+                    f"new_group: argument 'ranks[{i}]' = {r} is illegal; expected a "
+                    f"global rank in [0, {world})"
+                )
+            if r in seen:
+                raise ValueError(
+                    f"new_group: argument 'ranks' contains duplicate rank {r}; "
+                    f"got {items!r}"
+                )
+            seen.add(r)
+            result.append(r)
+        return result
 
     def new_group(
         self,
         ranks: List[int],
         pg_options: Optional[ProcessGroup.Options] = None,
     ) -> Optional[str]:
-        assert (
-            len(ranks) <= self._world
-        ), "``ranks`` in new_group cannot be larger than the world."
-        assert all(
-            [self._world > rank >= 0 for rank in ranks]
-        ), "rank in ``ranks`` is illegal."
-        assert len({rank for rank in ranks}) == len(
-            ranks
-        ), "there can be no duplicate ranks in the ``ranks``."
-        if self._rank not in ranks:
+        session = self._require_session("new_group")
+        if pg_options is not None and getattr(pg_options, "timeout", None) is not None:
+            _validate_timeout_options(None, pg_options, op="new_group")
+        global_ranks = sorted(self._normalize_group_ranks(ranks))
+        if self._rank not in global_ranks:
+            # Non-members never touch subgroup keys.
             return None
-        if len(ranks) == self._world:
+        if len(global_ranks) == self._world:
+            # All ranks: reuse the default group.
+            default_pg = session.create_default_group(pg_options=self._pg_options)
+            self.name_to_pg[self._backend]["default"] = default_pg
             return "default"
-        global_ranks = sorted(ranks)
-        group_rank = global_ranks.index(self._rank)
-        group_world = len(global_ranks)
-        group_name = self._process_group_name(global_ranks)
-        device_id = self._device_id
-        if group_name in self.name_to_pg[self._backend]:
-            return group_name
-        _ip = self._get_ip()
-        if self._backend == "gloo":
-            pg_gloo = ProcessGroupGloo(
-                _ip,
-                group_rank,
-                group_world,
-                group_name=group_name,
-                pg_options=pg_options,
-            )
-            self.name_to_pg[self._backend][group_name] = pg_gloo
-        elif self._backend == "nccl":
-            pg_nccl = ProcessGroupNCCL(
-                _ip,
-                group_rank,
-                device_id,  # type: ignore
-                group_world,
-                group_name=group_name,
-                pg_options=pg_options,
-            )
-            self.name_to_pg[self._backend][group_name] = pg_nccl
-        else:
-            raise NotImplementedError("Not impl other backends for now!")
-        return group_name
+        name = session.create_subgroup(global_ranks, pg_options=pg_options)
+        if name is None:
+            return None
+        self.name_to_pg[self._backend][name] = session.get(name)
+        return name
+
+    def destroy_process_group(self, group_name: Optional[str] = None) -> bool:
+        """Destroy one subgroup or (``None``/``"default"``) the full session."""
+        name = normalize_group_name(group_name, op="destroy_process_group")
+        if name == "default":
+            if self._session is None and not self._initialized:
+                return False
+            self._full_teardown()
+            return True
+        session = self._session
+        if session is None:
+            return False
+        try:
+            dropped = session.drop(name)
+        finally:
+            self.name_to_pg.get(self._backend, {}).pop(name, None)
+        return bool(dropped)
+
+    # -- collectives -------------------------------------------------------
+    def _pg_for(self, op: str, pg_name: str) -> ProcessGroup:
+        name = normalize_group_name(pg_name, op=op)
+        session = self._require_session(op)
+        return session.get(name)
 
     def reduce(
         self,
@@ -161,21 +445,18 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("reduce", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].reduce(
-                send_data, recv_data, op=op, root=root, tag=tag
-            )
+            validate_stream(stream, op="reduce", backend="gloo")
+            pg.reduce(send_data, recv_data, op=op, root=root, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].reduce(
+            pg.reduce(
                 send_data,
                 recv_data,
                 op=op,
                 root=root,
                 stream=stream,
+                tag=tag,
             )
 
     def allreduce(
@@ -188,13 +469,20 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
+        pg = self._pg_for("allreduce", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].allreduce(
+            validate_stream(stream, op="allreduce", backend="gloo")
+            pg.allreduce(
                 send_data, recv_data, op=op, algorithm=algorithm, tag=tag
             )
         else:
-            self.name_to_pg[self._backend][pg_name].allreduce(
-                send_data, recv_data, op=op, stream=stream
+            pg.allreduce(
+                send_data,
+                recv_data,
+                op=op,
+                algorithm=algorithm,
+                stream=stream,
+                tag=tag,
             )
 
     def gather(
@@ -206,18 +494,12 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("gather", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].gather(
-                send_data, recv_data, root=root, tag=tag
-            )
+            validate_stream(stream, op="gather", backend="gloo")
+            pg.gather(send_data, recv_data, root=root, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].gather(
-                send_data, recv_data, root=root, stream=stream
-            )
+            pg.gather(send_data, recv_data, root=root, stream=stream, tag=tag)
 
     def allgather(
         self,
@@ -227,14 +509,12 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
+        pg = self._pg_for("allgather", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].allgather(
-                send_data, recv_data, tag=tag
-            )
+            validate_stream(stream, op="allgather", backend="gloo")
+            pg.allgather(send_data, recv_data, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].allgather(
-                send_data, recv_data, stream=stream
-            )
+            pg.allgather(send_data, recv_data, stream=stream, tag=tag)
 
     def scatter(
         self,
@@ -245,18 +525,12 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("scatter", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].scatter(
-                send_data, recv_data, root=root, tag=tag
-            )
+            validate_stream(stream, op="scatter", backend="gloo")
+            pg.scatter(send_data, recv_data, root=root, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].scatter(
-                send_data, recv_data, root=root, stream=stream
-            )
+            pg.scatter(send_data, recv_data, root=root, stream=stream, tag=tag)
 
     def reduce_scatter(
         self,
@@ -266,18 +540,28 @@ class RankActor(Actor):
         op: CollectiveReduceOp = CollectiveReduceOp.SUM,
         pg_name: str = "default",
         stream: Optional[Any] = None,
+        *,
+        inplace: bool = False,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("reduce_scatter", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].reduce_scatter(
-                send_data, recv_data, recv_elems, op
-            )
+            validate_stream(stream, op="reduce_scatter", backend="gloo")
+            if inplace:
+                # Gloo in-place reduce_scatter is wired by the T08 branch; forward
+                # the flag only when requested so older Gloo signatures still work.
+                pg.reduce_scatter(
+                    send_data, recv_data, recv_elems, op=op, inplace=inplace
+                )
+            else:
+                pg.reduce_scatter(send_data, recv_data, recv_elems, op=op)
         else:
-            self.name_to_pg[self._backend][pg_name].reduce_scatter(
-                send_data, recv_data, recv_elems, op, stream=stream
+            pg.reduce_scatter(
+                send_data,
+                recv_data,
+                recv_elems,
+                op=op,
+                stream=stream,
+                inplace=inplace,
             )
 
     def alltoall(
@@ -288,18 +572,12 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("alltoall", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].alltoall(
-                send_data, recv_data, tag=tag
-            )
+            validate_stream(stream, op="alltoall", backend="gloo")
+            pg.alltoall(send_data, recv_data, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].alltoall(
-                send_data, recv_data, stream=stream
-            )
+            pg.alltoall(send_data, recv_data, stream=stream, tag=tag)
 
     def broadcast(
         self,
@@ -310,79 +588,112 @@ class RankActor(Actor):
         pg_name: str = "default",
         stream: Optional[Any] = None,
     ):
-        assert self.backend() == "nccl" or (
-            self.backend() == "gloo" and stream is None
-        ), "The parameter 'stream' can only be used when the backend of the group is 'nccl'"
-
+        pg = self._pg_for("broadcast", pg_name)
         if self._backend == "gloo":
-            self.name_to_pg[self._backend][pg_name].broadcast(
-                send_data, recv_data, root, tag=tag
-            )
+            validate_stream(stream, op="broadcast", backend="gloo")
+            pg.broadcast(send_data, recv_data, root, tag=tag)
         else:
-            self.name_to_pg[self._backend][pg_name].broadcast(
-                send_data, recv_data, root, stream=stream
-            )
+            pg.broadcast(send_data, recv_data, root, stream=stream, tag=tag)
 
 
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
 async def init_process_group(
     rank: int,
     world_size: int,
     backend: str = "gloo",
     device_id: Optional[int] = None,
     address: Optional[str] = None,
+    *,
+    pg_options: Optional[ProcessGroup.Options] = None,
+    timeout: Optional[float] = None,
 ):
     """
     Initializes the default distributed process group, and this will also
     initialize the distributed package.
 
     Args:
-        rank (int): Rank of the current process (it should be a
-                              number between 0 and ``world_size``-1).
+        rank (int): Global rank of the current process (0 <= rank < world_size).
+        world_size (int): Number of processes participating in the job.
+        backend (str): ``"gloo"`` (default) or ``"nccl"``.
+        device_id (int, optional): GPU id for the NCCL backend.  When omitted,
+            ``COLLECTIVE_DEVICE_ID_FOR_AN_ACTOR`` is consulted for NCCL.
+        address (str, optional): Actor address; defaults to
+            ``COLLECTIVE_RANK_ADDRESS``.
+        pg_options (ProcessGroup.Options, optional): master_ip/master_port/timeout
+            overrides for the rendezvous host store.
+        timeout (float, optional): Timeout in seconds for store waits / teardown.
+            Precedence: this argument > ``pg_options.timeout`` >
+            ``COLLECTIVE_TIMEOUT`` env > 300 s.
 
-        world_size (int): Number of processes participating in
-                                    the job.
-
-        backend (str optional): The backend to use. Depending on
-                        build-time configurations, valid values include  ``gloo`` and
-                        ``nccl``. If the backend is not provided, then  a ``gloo`` backend
-                        will be created.
-
-        device_id(int, optional): GPU ID the actor will bind, default ``None``
-        If it is None and backend is gloo, it will try to get it from the environment variable COLLECTIVE_DEVICE_ID_ENV_KEY.
-        If the environment variable is not set either, it will return an error.
-
-        address(str, optional): actor address. default ``None``
+    The call also publishes the actor address in ``COLLECTIVE_RANK_ADDRESS``;
+    a full ``destroy_process_group()`` restores the previous value.
     """
-    env_device_id = os.environ.get(COLLECTIVE_DEVICE_ID_ENV_KEY, None)
-    assert backend == "gloo" or (
-        backend == "nccl"
-        and (
-            device_id is not None
-            and device_id >= 0
-            or env_device_id is not None
-            and int(env_device_id) >= 0
-        )
-    ), "The device id should be set when using nccl as backend."
-    assert backend == "gloo" or (
-        backend == "nccl" and cupy is not None
-    ), "cupy is required when using nccl as backend."
+    rank, world_size = _validate_rank_world(rank, world_size, op="init_process_group")
+    backend = _validate_backend(backend, op="init_process_group")
+    _validate_timeout_options(timeout, pg_options, op="init_process_group")
+    device_id = _resolve_device_id(backend, device_id, op="init_process_group")
+    if backend == "nccl":
+        _check_nccl_available("init_process_group")
     address = address or os.environ.get(RANK_ADDRESS_ENV_KEY, None)
     if address is None:
         raise RuntimeError(
             "Cannot decide which process to involve in the collective communication."
         )
     ctx = get_context()
-    if backend == "nccl" and device_id is None and env_device_id is not None:
-        device_id = int(env_device_id)
-    await ctx.create_actor(
-        RankActor,
-        rank,
-        world_size,
-        backend=backend,
-        device_id=device_id,
-        address=address,
-        uid="RankActor",
-    )
+    try:
+        ref = await actor_ref(address=address, uid="RankActor")
+    except ActorNotExist:
+        ref = None
+    if ref is None:
+        await ctx.create_actor(
+            RankActor,
+            rank,
+            world_size,
+            backend=backend,
+            device_id=device_id,
+            pg_options=pg_options,
+            timeout=timeout,
+            address=address,
+            uid="RankActor",
+        )
+    else:
+        await ref.reinitialize(
+            rank,
+            world_size,
+            backend=backend,
+            device_id=device_id,
+            pg_options=pg_options,
+            timeout=timeout,
+        )
+
+
+async def destroy_process_group(
+    group_name: Optional[str] = None, *, address: Optional[str] = None
+) -> bool:
+    """
+    Destroys a process group or the whole collective session.
+
+    Args:
+        group_name (str, optional): ``None`` or ``"default"`` tears down the full
+            session (all subgroups first, then the default group, the host store,
+            and restores ``COLLECTIVE_RANK_ADDRESS``).  Any other group name closes
+            only that subgroup; the default group remains usable.  Unknown group
+            names are an idempotent no-op returning ``False``.
+        address (str, optional): Actor address; defaults to
+            ``COLLECTIVE_RANK_ADDRESS``.
+
+    All participating ranks should call this in the same order for the same
+    group.  After a full destroy the same process can call
+    ``init_process_group`` again (same or different port).
+    """
+    name = normalize_group_name(group_name, op="destroy_process_group")
+    address = address or os.environ.get(RANK_ADDRESS_ENV_KEY, None)
+    if address is None:
+        raise RuntimeError(INVOKE_ERROR_MESSAGE)
+    ref = await actor_ref(address=address, uid="RankActor")
+    return await ref.destroy_process_group(name)
 
 
 async def new_group(
@@ -398,20 +709,19 @@ async def new_group(
     should be created in the same order in all processes.
 
     Args:
-        ranks (list[int]): List of ranks of group members. If ``None``, will be
-            set to all ranks. Default is ``None``.
-
-        pg_options (ProcessGroupOptions, optional): process group options
-            specifying what additional options need to be passed in during
-            the construction of specific process groups.
+        ranks (list[int]): Global ranks of group members.  Ranks are sorted and
+            the group-local rank is the index in that sorted list.  ``None``
+            means all ranks.  The full member set returns ``"default"``.
+        pg_options (ProcessGroupOptions, optional): process group options,
+            e.g. ``timeout`` for the subgroup's NCCL unique-ID wait.
 
     Returns:
-        A handle of distributed group that can be given to collective calls.
+        The group handle for members, or ``None`` for non-members.
     """
     address = os.environ.get(RANK_ADDRESS_ENV_KEY, None)
     if address is None:
         raise RuntimeError(INVOKE_ERROR_MESSAGE)
-    ref = await actor_ref(address=address, uid=f"RankActor")
+    ref = await actor_ref(address=address, uid="RankActor")
     return await ref.new_group(ranks, pg_options)
 
 
@@ -427,28 +737,23 @@ async def reduce(
     """
     Reduces the numpy or cupy data across all machines.
 
-    Only the process with rank ``root`` is going to receive the final result.
+    Only the process with group-local rank ``root`` receives the final result.
+    Non-root ``recv_data`` is ignored (may be ``None``/read-only).
 
     Args:
-        send_data (Any): Input of the collective. The function
-            operates in-place.
+        send_data (Any): Input of the collective.
+        recv_data (Any): Output of the collective (root only).
+        root (int): Group-local root rank (0 .. group_size-1).
+        op (CollectiveReduceOp): Reduction operation.  NCCL supports SUM,
+            PRODUCT, MIN, MAX; Gloo also supports bitwise ops for integer dtypes.
+        tag (int, optional): Gloo-only tag (default 0); nonzero tags raise
+            ``ValueError`` on NCCL.
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream; ``None`` means the
+            null stream.  Gloo rejects a non-None stream.
 
-        recv_data (Any): Output of the collective. The function
-            operates in-place.
-
-        root (int): Destination rank
-
-        op (xoscar.collective.common.CollectiveReduceOp): One of the values from
-            ``xoscar.collective.common.CollectiveReduceOp``
-            enum.  Specifies an operation used for element-wise reductions.
-            Default is ``xoscar.collective.common.CollectiveReduceOp.SUM``.
-
-        tag (int optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+    Zero-length buffers are validated and returned as a local no-op.  All ranks
+    must invoke matched collectives with consistent metadata.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -470,34 +775,24 @@ async def allreduce(
     tag: Optional[int] = 0,
     group_name: str = "default",
     stream: Optional[Any] = None,
+    *,
+    algorithm: AllReduceAlgorithm = AllReduceAlgorithm.RING,
 ):
     """
-    Reduces the numpy or cupy data across all machines in such a way that all get
-    the final result.
+    Reduces the numpy or cupy data across all machines so that all get the
+    final result.
 
     Args:
-        send_data (Any): Input of the collective. The function
-            operates in-place.
-
-        recv_data (Any): Output of the collective. The function
-            operates in-place.
-
-        op (xoscar.collective.common.CollectiveReduceOp): One of the values from
-            ``xoscar.collective.common.CollectiveReduceOp``
-            enum.  Specifies an operation used for element-wise reductions.
-            Default is ``xoscar.collective.common.CollectiveReduceOp.SUM``.
-
-        algorithm (xoscar.collective.common.AllReduceAlgorithm): One of the values from
-            ``xoscar.collective.common.AllReduceAlgorithm``
-            enum.  Specifies an algorithm used for element-wise reductions.
-            Default is ``xoscar.collective.common.AllReduceAlgorithm.RING``.
-
-        tag (int optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        send_data (Any): Input of the collective.
+        recv_data (Any): Output of the collective (may alias send_data exactly).
+        op (CollectiveReduceOp): Reduction operation.
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream; ``None`` means the
+            null stream.
+        algorithm (AllReduceAlgorithm, optional): Gloo algorithm selection
+            (RING default, BCUBE supported).  NCCL accepts RING/UNSPECIFIED and
+            chooses its own algorithm; BCUBE raises ``NotImplementedError``.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid="RankActor")
@@ -505,7 +800,7 @@ async def allreduce(
         send_data,
         recv_data,
         op=op,
-        algorithm=AllReduceAlgorithm.RING,
+        algorithm=algorithm,
         tag=tag,
         pg_name=group_name,
         stream=stream,
@@ -521,21 +816,15 @@ async def gather(
     stream: Optional[Any] = None,
 ):
     """
-    Gathers a list of numpy or cupy data in a single process.
+    Gathers numpy or cupy data on the process with group-local rank ``root``.
 
     Args:
         send_data (Any): Input data.
-
-        recv_data (Any): Output data.
-
-        root (int, optional): Destination rank. Default is 0.
-
-        tag (int optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        recv_data (Any): Output data (root only; ignored on non-root ranks).
+        root (int, optional): Group-local destination rank. Default is 0.
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -557,19 +846,14 @@ async def allgather(
     stream: Optional[Any] = None,
 ):
     """
-    Gathers a list of numpy or cupy data to all devices.
+    Gathers numpy or cupy data from all ranks to all ranks.
 
     Args:
-        send_data (Any): Input data.
-
-        recv_data (Any): Output data.
-
-        tag (int optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        send_data (Any): Input data (N elements per rank).
+        recv_data (Any): Output data (P * N elements).
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -591,24 +875,17 @@ async def scatter(
     stream: Optional[Any] = None,
 ):
     """
-    Scatters a list of numpy or cupy data to all processes in a group.
-
-    Each process will receive exactly one tensor and store its data in the
-    recv_data.
+    Scatters data from the process with group-local rank ``root`` to all ranks.
 
     Args:
-        send_data (List(Any)): Input data.
-
-        recv_data (Any): Output data.
-
-        root (int, optional): Source rank (default is 0).
-
-        tag (int optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        send_data (List[Any]): Root input: a list of P per-rank buffers, or (NCCL
+            only) one C-contiguous block with ``shape[0] == P``.  Ignored on
+            non-root ranks (may be ``None``/``[]``/a placeholder list).
+        recv_data (Any): Output data (N elements per rank).
+        root (int, optional): Group-local source rank (default 0).
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -629,26 +906,22 @@ async def reduce_scatter(
     op: CollectiveReduceOp = CollectiveReduceOp.SUM,
     group_name: str = "default",
     stream: Optional[Any] = None,
+    *,
+    inplace: bool = False,
 ):
     """
-    Reduces, then scatters a list of numpy or cupy data to all processes in a group.
+    Reduces then scatters data to all processes in a group.
 
     Args:
-        send_data (Any): Input data.
-
-        recv_data (Any): Output data.
-
-        recv_elems (List[int]): the size of recv data for each process
-
-        op (xoscar.collective.common.CollectiveReduceOp): One of the values from
-            ``xoscar.collective.common.CollectiveReduceOp``
-            enum.  Specifies an operation used for element-wise reductions.
-            Default is ``xoscar.collective.common.CollectiveReduceOp.SUM``.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        send_data (Any): Input data (sum(counts) elements).
+        recv_data (Any): Output data (counts[rank] elements).
+        recv_elems (List[int]): Per-rank counts (length P).  Gloo accepts unequal
+            counts; NCCL requires all P counts to be equal (T13).
+        op (CollectiveReduceOp): Reduction operation.
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
+        inplace (bool, optional): Gloo-only explicit in-place mode (T08);
+            ``True`` raises ``NotImplementedError`` on NCCL.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -659,6 +932,7 @@ async def reduce_scatter(
         op,
         pg_name=group_name,
         stream=stream,
+        inplace=inplace,
     )
 
 
@@ -670,21 +944,18 @@ async def alltoall(
     stream: Optional[Any] = None,
 ):
     """
-    Each process scatters list of numpy or cupy data to all processes in a group
+    Each process scatters its data to all processes in a group.
 
-    Complex tensors are supported.
+    Buffers are flat contiguous blocks split into P equal chunks in group-rank
+    order.  The nine Gloo/NCCL dtypes are supported; complex dtypes are not
+    supported (the old "complex tensors are supported" claim was incorrect).
 
     Args:
         send_data (Any): Input data.
-
-        recv_data (Any): Output data.
-
-        tag (int, optional): Tag for this operation. default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        recv_data (Any): Output data (same size/dtype as send_data).
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
@@ -706,24 +977,16 @@ async def broadcast(
     stream: Optional[Any] = None,
 ):
     """
-    Broadcasts the tensor to the whole group.
-
-    data must have the same number of elements in all processes
-    participating in the collective.
+    Broadcasts data from the process with group-local rank ``root``.
 
     Args:
-        send_data (Any): Input data.
-
-        recv_data (Any): Output data.
-
-        root (int, optional): Source rank. Default is 0.
-
-        tag (int, optional): Tag for this operation. Default is 0.
-
-        group_name (str): The process group to work on. If None,
-            the default process group will be used.
-
-        stream (cupy.cuda.Stream, optional): stream handle for nccl, default is None.
+        send_data (Any): Root input.  On root, ``None`` uses ``recv_data`` as the
+            source; non-root send_data is ignored.
+        recv_data (Any): Output data (same element count on all ranks).
+        root (int, optional): Group-local source rank. Default is 0.
+        tag (int, optional): Gloo-only tag (default 0).
+        group_name (str): Process group handle; ``None`` → ``"default"``.
+        stream (cupy.cuda.Stream, optional): NCCL-only stream.
     """
     address = get_rank_address_via_env(RANK_ADDRESS_ENV_KEY, INVOKE_ERROR_MESSAGE)
     ref = await actor_ref(address=address, uid=f"RankActor")
