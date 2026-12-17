@@ -35,6 +35,7 @@ from .common import (
     ReduceOpMappingGloo,
     TypeMappingGloo,
 )
+from .execution import SerialExecutor
 from .session import (
     CollectiveSession,
     resolve_master_address,
@@ -73,6 +74,30 @@ def _xp_allgatherv_accepts_counts() -> bool:
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, numbers.Integral) and not isinstance(value, bool)
+
+
+# Branch A (T08) capability probes: the integrated binding exposes ``Workspace``
+# plus ``workspace=`` on reduce/reduce_scatter and ``inplace=`` on
+# reduce_scatter; older bindings (baseline 08f5771) do not.  Feature-detect via
+# the pybind docstrings so the Python layer also works against the old wheel.
+_XP_HAS_WORKSPACE = hasattr(xp, "Workspace")
+_XP_REDUCE_WORKSPACE = "workspace" in (getattr(xp.reduce, "__doc__", "") or "")
+_XP_REDUCE_SCATTER = getattr(xp, "reduce_scatter", None)
+_XP_REDUCE_SCATTER_WORKSPACE = "workspace" in (
+    getattr(_XP_REDUCE_SCATTER, "__doc__", "") or ""
+)
+_XP_REDUCE_SCATTER_INPLACE = "inplace" in (
+    getattr(_XP_REDUCE_SCATTER, "__doc__", "") or ""
+)
+_WORKSPACE_STATS_KEYS = (
+    "allocs",
+    "reuses",
+    "releases",
+    "retained_bytes",
+    "peak_retained_bytes",
+    "peak_allocated_bytes",
+    "buffers",
+)
 
 
 def _check_group_context(
@@ -305,6 +330,13 @@ class ProcessGroupGloo(ProcessGroup):
         self._session = session
         self._context = None
         self._local_ip = ip
+        # T11: ordered off-loop executor, created lazily on the first async submit.
+        self._executor: Optional[SerialExecutor] = None
+        self._executor_lock = threading.Lock()
+        # T08: scratch-space pool for reduce / reduce_scatter, created lazily.
+        self._workspace: Any = None
+        self._workspace_lock = threading.Lock()
+        self._close_complete = False
         prefix_store = None
         context = None
         dev = None
@@ -362,16 +394,125 @@ class ProcessGroupGloo(ProcessGroup):
                     logger.exception("failed to clean up standalone Gloo session")
             raise
 
+    # -- T11: ordered off-loop executor ------------------------------------
+    def _get_executor(self) -> SerialExecutor:
+        executor = getattr(self, "_executor", None)
+        if executor is not None:
+            return executor
+        lock = getattr(self, "_executor_lock", None)
+        if lock is None:  # pragma: no cover - PGs built through __init__ have one
+            lock = threading.Lock()
+            self._executor_lock = lock
+        with lock:
+            executor = getattr(self, "_executor", None)
+            if executor is None:
+                self._check_open("executor")
+                executor = SerialExecutor(
+                    name=(
+                        f"gloo-{self._group_name or 'default'}-"
+                        f"{id(self) & 0xFFFF:04x}"
+                    )
+                )
+                self._executor = executor
+            return executor
+
+    def submit(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Queue ``fn(*args, **kwargs)`` on this group's ordered Gloo worker.
+
+        Returns the ``asyncio.Future`` created by the executor; await it for
+        the result (or use :meth:`run_async`).  Callables execute on the
+        dedicated worker thread in submission order, so the actor event loop
+        stays responsive while Gloo blocks.  Raises ``RuntimeError`` after
+        :meth:`close` and ``TypeError`` if ``fn`` is not callable.
+        """
+        return self._get_executor().submit(fn, *args, **kwargs)
+
+    async def run_async(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Coroutine form of :meth:`submit` (``await run_async(pg.op, ...)``)."""
+        return await self.submit(fn, *args, **kwargs)
+
+    # -- T08: lazily-owned Gloo workspace ----------------------------------
+    def _get_workspace(self) -> Any:
+        """Return the group-owned ``xp.Workspace`` (created on first use).
+
+        Returns ``None`` when the loaded binding has no T08 Workspace support
+        or when ``xp`` is a test spy (a non-type ``Workspace`` attribute), so
+        older wheels and the validation spies keep their baseline call shape.
+        """
+        if not _XP_HAS_WORKSPACE:
+            return None
+        workspace = getattr(self, "_workspace", None)
+        if workspace is not None:
+            return workspace
+        workspace_cls = getattr(xp, "Workspace", None)
+        if not isinstance(workspace_cls, type):
+            return None
+        lock = getattr(self, "_workspace_lock", None)
+        if lock is None:  # pragma: no cover - PGs built through __init__ have one
+            lock = threading.Lock()
+            self._workspace_lock = lock
+        with lock:
+            workspace = getattr(self, "_workspace", None)
+            if workspace is None:
+                self._check_open("workspace")
+                workspace = xp.Workspace()
+                self._workspace = workspace
+            return workspace
+
+    @property
+    def workspace_stats(self) -> Dict[str, int]:
+        """Snapshot of the group's scratch-space pool counters (T08).
+
+        Keys: ``allocs``, ``reuses``, ``releases``, ``retained_bytes``,
+        ``peak_retained_bytes``, ``peak_allocated_bytes`` and ``buffers``.
+        All zeros before the first reduce / reduce_scatter that leases space.
+        """
+        workspace = getattr(self, "_workspace", None)
+        if workspace is None:
+            return {key: 0 for key in _WORKSPACE_STATS_KEYS}
+        return dict(workspace.stats())
+
+    def close(self, timeout: Optional[float] = None) -> None:
+        """Close the group; idempotent (T11/T15 ordering).
+
+        Order: stop accepting work -> close+drain the ordered executor and join
+        its worker thread -> clear the workspace -> close the Gloo context
+        connections -> close a standalone session.  If the executor does not
+        drain within ``timeout``, the in-flight native call still owns the
+        workspace/context: they are left intact (freeing them would be a
+        use-after-free) and ``TimeoutError`` is raised.  The group stays closed
+        for new work and a later ``close()`` retries the teardown.
+        """
+        with self._close_lock:
+            if getattr(self, "_close_complete", False):
+                return
+            self._closed = True
+        self._close_impl(timeout)
+        with self._close_lock:
+            self._close_complete = True
+
     def _close_impl(self, timeout: Optional[float]) -> None:
         errors: List[BaseException] = []
-        # Async executor (T11, owned by async-agent) may be attached lazily.
+        # T11: drain queued + in-flight work and join the executor thread before
+        # any native resource is released.
         executor = getattr(self, "_executor", None)
         if executor is not None and hasattr(executor, "close"):
             try:
-                executor.close(timeout)
+                stopped = executor.close(timeout)
             except BaseException as e:  # noqa: BLE001 - keep closing the rest
                 errors.append(e)
                 logger.exception("failed to close Gloo executor cleanly")
+            else:
+                if stopped is False:
+                    # The worker thread is still inside a native call.  Do NOT
+                    # clear the workspace or close the Gloo context underneath
+                    # it (that would be a use-after-free); report the timeout so
+                    # a later close() can retry once the call has returned.
+                    raise TimeoutError(
+                        f"close: process group {self._group_name!r} did not drain "
+                        f"its executor within {timeout}s; the in-flight native "
+                        f"call still holds the workspace/context"
+                    )
         workspace = getattr(self, "_workspace", None)
         if workspace is not None and hasattr(workspace, "clear"):
             try:
@@ -420,6 +561,12 @@ class ProcessGroupGloo(ProcessGroup):
         if is_noop(send_buf, recv_buf):
             return
         gloo_type = TypeMappingGloo[send_buf.dtype.type]
+        # T08: non-root scratch space is leased from the group's Workspace so
+        # repeated calls reuse capacity instead of allocating a fresh temporary.
+        workspace = self._get_workspace() if _XP_REDUCE_WORKSPACE else None
+        reduce_kwargs: Dict[str, Any] = {}
+        if workspace is not None:
+            reduce_kwargs["workspace"] = workspace
         xp.reduce(
             self._context,
             send_buf.ptr,
@@ -429,6 +576,7 @@ class ProcessGroupGloo(ProcessGroup):
             ReduceOpMappingGloo[reduce_op],
             root,
             tag,
+            **reduce_kwargs,
         )
 
     def allreduce(
@@ -567,11 +715,24 @@ class ProcessGroupGloo(ProcessGroup):
         if is_noop(send_buf, recv_buf):
             return
         gloo_type = TypeMappingGloo[send_buf.dtype.type]
-        # ``inplace=True`` requires recv to be the rank's slice of send
-        # (validated above).  The baseline binding copies the input, so the
-        # result is still correct for that slice; the T08 binding/workspace
-        # path (async-agent) can pass the native ``inplace`` flag to avoid the
-        # copy without changing this Python contract.
+        # T08: ``inplace=False`` (default) never modifies send_data; the native
+        # algorithm runs on a copy leased from the group's Workspace (or a RAII
+        # temporary on older bindings) and copies only this rank's slice out.
+        # ``inplace=True`` (validated above: recv is this rank's contiguous
+        # slice of send) runs directly on send_data without a full-size copy.
+        if inplace and not _XP_REDUCE_SCATTER_INPLACE:
+            raise NotImplementedError(
+                "reduce_scatter: inplace=True requires a Gloo binding with T08 "
+                "in-place support (the loaded binding predates it)"
+            )
+        rs_kwargs: Dict[str, Any] = {}
+        workspace = (
+            self._get_workspace() if _XP_REDUCE_SCATTER_WORKSPACE and not inplace else None
+        )
+        if workspace is not None:
+            rs_kwargs["workspace"] = workspace
+        if _XP_REDUCE_SCATTER_INPLACE:
+            rs_kwargs["inplace"] = bool(inplace)
         xp.reduce_scatter(
             self._context,
             send_buf.ptr,
@@ -580,6 +741,7 @@ class ProcessGroupGloo(ProcessGroup):
             list(counts),
             gloo_type,
             ReduceOpMappingGloo[reduce_op],
+            **rs_kwargs,
         )
 
     def alltoall(self, send_data: Any, recv_data: Any, tag: Optional[int] = 0):
