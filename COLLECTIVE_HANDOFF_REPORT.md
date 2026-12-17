@@ -73,10 +73,10 @@ gloo `74cc005`、libuv `840404c`、pybind11 `f5fbe86`），未提交任何构建
 | T15 | 通信组与资源生命周期 | 待 lead 汇总 | `collective/nccl-and-lifecycle` | 各分支 evidence；T17e 示例在候选上调用 `destroy_process_group`（特征检测） |
 | T16 | Gloo C++ dtype 分发与单指针接口 | 待 lead 汇总 | `collective/gloo-bindings` | 各分支 evidence；本报告 §4 的 `native` 层数据 |
 | T17a–d | allgatherv、枚举、位运算、能力矩阵 | 待 lead 汇总 | gloo-bindings（a/b/c）、validation-gloo（d）、nccl-core（d NCCL） | `notes/evidence-validation.md`；`test_pygloo_cross_platform.py` 的 allgatherv counts（feature-detect） |
-| T17e | 签名与入口一致 + 示例/文档 | **本分支示例 + 测试完成**；文档页在 validation 分支 | `collective/tests-ci-benchmarks`（本次提交：`test_argument_policy.py`、`python/examples/collective_demo.py`、`python/examples/README.md`）；`d4efd83` 的 `doc/source/user_guide/collective.rst` | §6；`test_argument_policy.py`（旧位置参数兼容全通过；错误参数在候选上严格报错，基线按能力检测 skip） |
+| T17e | 签名与入口一致 + 示例/文档 | **本分支示例 + 测试完成**；文档页在 validation 分支 | `collective/tests-ci-benchmarks`：`f6621b5`（`test_argument_policy.py`、`python/examples/collective_demo.py`、`python/examples/README.md`）；`d4efd83` 的 `doc/source/user_guide/collective.rst` | §6；`test_argument_policy.py`（旧位置参数兼容全通过；错误参数在候选上严格报错，基线按能力检测 skip） |
 | T18 | 入口与 ActorRef 获取开销 | 待 lead 汇总 | `collective/async-executor-workspace` | 本报告 §5.5 基线分层计时（env 0.30 µs / actor_ref 0.41 ms / RPC 0.45 ms / PG 0.38 ms / public 1.86 ms / native 0.38 ms）；benchmark `api` 层 `actor_ping_ms` |
-| T19 | 测试、CI 与多 GPU 覆盖 | **本分支完成（CPU/Windows/libuv/Linux-TCP 部分）**；真机多卡待 lead | `collective/tests-ci-benchmarks`（`5fc1138` + 后续） | §3 |
-| T20 | 可复现 benchmark 与回归报告 | **本分支完成基线**；候选待 lead 在 integration 上运行 | `collective/tests-ci-benchmarks`（`24c871c` + 结果/报告提交） | §4、§5；`python/benchmarks/results/*.json`；`notes/baseline/*.json` |
+| T19 | 测试、CI 与多 GPU 覆盖 | **本分支完成（CPU/Windows/libuv/Linux-TCP 部分）**；真机多卡待 lead | `collective/tests-ci-benchmarks`（`5fc1138`、`f6621b5`） | §3 |
+| T20 | 可复现 benchmark 与回归报告 | **本分支完成基线**；候选待 lead 在 integration 上运行 | `collective/tests-ci-benchmarks`（`24c871c`、`191a347`） | §4、§5；`python/benchmarks/results/*.json`；`notes/baseline/*.json` |
 
 ## 3. T19 — 测试基础设施、跨平台覆盖与 CI
 
@@ -106,7 +106,7 @@ gloo `74cc005`、libuv `840404c`、pybind11 `f5fbe86`），未提交任何构建
 |---|---|---|---|
 | 全部 collective（非 cuda） | `python -m pytest python/xoscar/collective/tests -m "not cuda" -q -rs -rxX --timeout=180` | `27 passed, 17 skipped, 1 deselected`（61.6s；test_core/test_pygloo 被 `@require_unix` 跳过，端口固定 25001） | **`39 passed, 14 skipped, 1 deselected, 1 xfailed`**（67.75s） |
 | `test_core.py`（3 ranks 端到端 8 ops） | `-q -rs --timeout=180` | 2 skipped（`only unix is supported`） | **2 passed**（5.53s；Windows 原生，无 skip；reduce_scatter 在 Windows 按 `is_linux()` 不执行，Linux 上执行） |
-| `test_pygloo_cross_platform.py`（新） | 同上 | — | 9 passed, 2 skipped, 1 xfailed（22.9s 与 threading 合计；skip=allgatherv counts(T17a 未合入)、Linux reduce_scatter；xfail=T01 guard） |
+| `test_pygloo_cross_platform.py`（新） | 同上 | — | 7 passed, 2 skipped, 1 xfailed（与 threading 8 passed 合计 15 passed/2 skipped/1 xfailed，22.9s；skip=allgatherv counts(T17a 未合入)、Linux reduce_scatter；xfail=T01 guard） |
 | `test_pygloo_threading.py` | 同上 | （Windows 原已可跑） | 8 passed（GIL send/recv 4 + 错误回传 2 + 连接超时 2） |
 | `test_pygloo_tcp_store.py` | 同上 | 5 tests skipped（`@require_unix` x4 + Linux x1）→ 原 Windows 有效 5 passed | **10 passed, 1 skipped**（仅原 Linux reduce_scatter） |
 | `test_rendezvous.py` | 同上 | 通过（仅 FileStore skip） | 通过（仅 FileStore skip） |
@@ -150,10 +150,10 @@ export TMPDIR=/tmp PYTHONPATH=$PWD/python
 
 * `test_core.py`：**2 passed**（`test_collective` 3 ranks 覆盖默认组/子组 8 算子，其中 `reduce_scatter` 在 Linux 真跑；
   `test_collective_without_env` 通过）——Windows 原生与 WSL 均通过（交接书 T19 要求）。
-* `test_pygloo_cross_platform.py`：9 passed、1 skipped（`allgatherv_with_counts`：T17a 未合入本分支，按能力检测
+* `test_pygloo_cross_platform.py`：8 passed、1 skipped（`allgatherv_with_counts`：T17a 未合入本分支，按能力检测
   skip）、1 xfailed（T01 guard，基线预期）；含 Linux `reduce_scatter` 变长 `[1,2,3]` 通过、`send/recv` 双向、
   `alltoall`、`allgatherv` 等长通过。`test_pygloo_threading.py` 8 passed；`test_pygloo.py`（FileStore）10 passed；
-  `test_pygloo_tcp_store.py` 10 passed + 1 skipped（Linux reduce_scatter 已并入上面的 cross_platform 文件）。
+  `test_pygloo_tcp_store.py` 10 passed（含 Linux reduce_scatter；Windows 为 10 passed + 1 skipped reduce_scatter）。
 * **2 个失败均为环境性、且与基线相同**：`test_rendezvous.py::test_tcp_store_receives_delayed_key[wait|get]`。
   测试（本分支未改）在子进程 `spawn` 后 `ready.wait(10)`；该子进程必须先从 `/mnt/d` 导入 xoscar，负荷高时
   导入约 14–25 s。gpu-env 的独立复现 `notes/spawn_delayed_key_repro.py` 显示 ready≈13.9 s、60 s 等待即通过；
@@ -608,5 +608,6 @@ PYTHONPATH=<integration>/python /mnt/d/venvs/xoscar-wsl/bin/python python/benchm
 # 6) 把各分支 notes/evidence-*.md 的结果填入 §2 任务表与 §5，核对 T01–T20 勾选。
 ```
 
-**本分支提交（最终以 `git log` 为准）**：`5fc1138`（测试基础设施/跨平台测试/CI markers）、`24c871c`（benchmark
-harness）、后续提交（`test_argument_policy.py`、示例/文档、基线结果 JSON、baseline repro、profiler 脚本与报告）。
+**本分支提交**：`5fc1138`（测试基础设施/跨平台测试/CI markers）、`24c871c`（benchmark harness）、
+`f6621b5`（T17e `test_argument_policy.py`、示例/文档、lint）、`191a347`（基线结果 JSON、profiler 脚本、benchmark README、本报告）。
+基线复现脚本与原始输出在共享目录 `D:\workspace\xoscar-wt\notes\baseline\`（不进 git），汇总见 `notes/evidence-tests-bench.md`。
