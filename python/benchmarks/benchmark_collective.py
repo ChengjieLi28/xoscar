@@ -454,10 +454,13 @@ def build_case(
         chunk = max(1, count // P)
         total = chunk * P
         send_np = base_values(total)
-        recv_np = np.full(chunk, sentinel, dtype=dtype)
+        # alltoall: every rank receives one chunk from every peer -> P*chunk.
+        # reduce_scatter: every rank receives only its own reduced chunk.
+        recv_elems = total if op == "alltoall" else chunk
+        recv_np = np.full(recv_elems, sentinel, dtype=dtype)
         case = Case(
             op, rank, P, dtype_name, backend, requested_bytes, total, total * itemsize,
-            chunk * itemsize, total * itemsize, P * total * itemsize,
+            recv_elems * itemsize, total * itemsize, P * total * itemsize,
             _as_device(send_np, backend), _as_device(recv_np, backend),
             counts=[chunk] * P if op == "reduce_scatter" else None,
             chunk=chunk, total=total,
@@ -695,13 +698,42 @@ def _algo_enum(algorithm: str):
     return {"ring": AllReduceAlgorithm.RING, "bcube": AllReduceAlgorithm.BCUBE}[algorithm]
 
 
-def make_pg_callable(pg: Any, algorithm: str):
+def make_pg_callable(pg: Any, algorithm: str, backend: str = "gloo"):
     from xoscar.collective.common import AllReduceAlgorithm, CollectiveReduceOp
 
     algo_map = {
         "ring": AllReduceAlgorithm.RING,
         "bcube": AllReduceAlgorithm.BCUBE,
     }
+
+    if backend == "nccl":
+        # Baseline ProcessGroupNCCL methods do not take tag/algorithm; the
+        # fixed backend keeps the same positional/keyword compatibility.  NCCL
+        # picks its own algorithm for RING/UNSPECIFIED.
+        def nccl_call(op: str, case: Case) -> None:
+            if op == "allreduce":
+                pg.allreduce(case.send, case.recv, op=CollectiveReduceOp.SUM, stream=None)
+            elif op == "reduce":
+                pg.reduce(case.send, case.recv, op=CollectiveReduceOp.SUM, root=0, stream=None)
+            elif op == "gather":
+                pg.gather(case.send, case.recv, root=0, stream=None)
+            elif op == "allgather":
+                pg.allgather(case.send, case.recv, stream=None)
+            elif op == "scatter":
+                pg.scatter(case.send_list, case.recv, root=0, stream=None)
+            elif op == "reduce_scatter":
+                pg.reduce_scatter(
+                    case.send, case.recv, list(case.counts),
+                    op=CollectiveReduceOp.SUM, stream=None,
+                )
+            elif op == "alltoall":
+                pg.alltoall(case.send, case.recv, stream=None)
+            elif op == "broadcast":
+                pg.broadcast(case.send, case.recv, root=0, stream=None)
+            else:  # pragma: no cover
+                raise ValueError(op)
+
+        return nccl_call
 
     def call(op: str, case: Case) -> None:
         if op == "allreduce":
@@ -1243,7 +1275,7 @@ def _run_pg_worker(plan: Dict[str, Any], rank: int, port: int) -> Dict[str, Any]
         raise ValueError(backend)
     init_ms = (time.perf_counter() - t0) * 1000.0
 
-    call = make_pg_callable(pg, plan["algorithm"])
+    call = make_pg_callable(pg, plan["algorithm"], backend)
     aux: Dict[str, Any] = {}
     if plan["mode"] in ("overlap", "all") and backend == "gloo":
         aux["overlap"] = run_overlap(plan, rank, world, call)
