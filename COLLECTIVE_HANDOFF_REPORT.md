@@ -5,7 +5,7 @@
 > 集成分支：`collective/integration`（worktree `D:\workspace\xoscar-wt\integration`），由 lead 依次合并
 > `collective/gloo-bindings`（A）、`collective/validation-and-gloo-api`（B）、
 > `collective/nccl-and-lifecycle`（C）、`collective/async-executor-workspace`（D）、
-> `collective/tests-ci-benchmarks`（E）及 T19 后续修复。PR 栈与合并顺序见 §9。
+> `collective/tests-ci-benchmarks`（E）及 T19 后续修复。分支/PR 栈与合并顺序见 §9（按用户要求暂未保留 PR，分支已推送 fork）。
 > 本报告由 tests-bench 建立 §1/§3/§4/§5 基线；各 owner 的证据在 `D:\workspace\xoscar-wt\notes\evidence-*.md`，
 > lead 在集成分支上完成候选构建/测试/benchmark 并补全 T01–T18、候选结果与签收。
 
@@ -816,11 +816,23 @@ python python\benchmarks\benchmark_collective.py --full --label candidate-window
 | C `collective/nccl-and-lifecycle` / `nccl-core` | Session/Store/组身份/代次/销毁重建 + 统一 NCCL 数据路径 + CPU mock/GPU 测试 | `a1c649d` `4c9c326` `8c831ed` `d8c0792` | T05/T06/T09/T10/T12-T15/T19(NCCL) |
 | D `collective/async-executor-workspace` / `async` | 有序 executor（phase1）+ integration 上的 Gloo off-loop/Workspace/inplace/入口缓存（phase2） | `0533ab3` + integration `9b417fb` | T08/T11/T18 |
 | E `collective/tests-ci-benchmarks` / `tests-bench` | 跨平台测试基础设施、CI、benchmark/profile 工具、基线数据与报告骨架、示例 | `5fc1138` `24c871c` `f6621b5` `191a347` `1b3bc67` | T19/T20/T17e |
-| I `collective/integration` / `integration` | 合并与最终验证 | 合并点 `d2b48e9`(A) → `69fb103`(B) → `bc467fb`(C) → `cb46354`(E) → `8e988ec`(D1) → `3238da7`(C T19) → `9b417fb`(D2) → `492242f`(docs) → 本报告/results 提交 | 全部 |
+| I `collective/integration` / `integration` | 合并与最终验证 | 合并点 `d2b48e9`(A) → `69fb103`(B) → `bc467fb`(C) → `cb46354`(E) → `8e988ec`(D1) → `3238da7`(C T19) → `9b417fb`(D2) → `492242f`(docs) → `05f328a`(results/report) → `71a7b30`(executor fix) → `e8fc8c5`(report) → 本节 PR 说明提交 | 全部 |
 
-**PR 拆分建议（栈式，每个 PR 只含自己的主题 diff）**：见下节/交付摘要；lead 会在 push 前创建对应
-`collective/pr-01-...` … `collective/pr-05-...` 快照分支（PR 基分支依次为 main、pr-01、pr-02、pr-03、pr-04），
-并把 PR 链接补到交接交付摘要；若只保留分支，按上表合并顺序 `A → B → C → D → E` 即可得到 integration。
+**拆分产物（分支已推送 fork `ChengjieLi28/xoscar`）**：lead 已从 integration 历史切出 5 个干净的栈式快照分支，
+每个只含对应主题的提交（`git diff <base>..<head>` 已核对；`pr-05` 的树与 integration 完全一致）：
+
+| 栈分支 | base（合并顺序） | 变更规模 |
+|---|---|---|
+| `collective/pr-01-gloo-bindings` | `main` | 22 files, +3610/−529 |
+| `collective/pr-02-validation-gloo-api` | 合入 pr-01 后 / 当前 diff 基于 main（含 pr-01） | 8 files, +4372/−278 |
+| `collective/pr-03-nccl-lifecycle` | 合入 pr-02 后 | 12 files, +7229/−982 |
+| `collective/pr-04-tests-ci-benchmarks` | 合入 pr-03 后 | 22 files, +150609/−73（含基线 JSON 3.4 MB） |
+| `collective/pr-05-async-workspace-final` | 合入 pr-04 后（= 最终 integration 树） | 31 files, +152636/−156（含候选 JSON/报告） |
+
+**PR 状态**：按用户“不要帮我提 PR 先”的指示，未保留任何 open PR。此前仅创建过 #234（pr-01）与 #235
+（pr-02），已立即 **closed** 并在各自 PR 留了说明；两者分支仍在 fork，未合并入 upstream。需要时可以按上表
+顺序重新开栈式 PR（跨 fork 的 PR 基分支只能是 upstream `main`，因此后续 PR 在依赖合并前会暂时包含前面
+提交的 diff），或直接按 `A → B → C → D → E` 合并对应的独立主题分支/worktree。
 
 ## 10. 最终签收清单
 
