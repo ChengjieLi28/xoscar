@@ -47,13 +47,14 @@ def _require_cupy_nccl():
     """Skip with an explicit runtime-capability reason when GPU/NCCL is absent."""
     try:
         import cupy
+        import cupy.cuda.nccl as nccl_mod
     except Exception as e:  # ImportError, OSError, ...
-        pytest.skip(f"CuPy is not available: {type(e).__name__}: {e}")
+        pytest.skip(f"CuPy/NCCL is not available: {type(e).__name__}: {e}")
     try:
-        available = getattr(cupy.cuda.nccl, "available", True)
+        available = getattr(nccl_mod, "available", True)
         if available is False:
             raise RuntimeError("cupy.cuda.nccl.available is False")
-        if not hasattr(cupy.cuda.nccl, "NcclCommunicator"):
+        if not hasattr(nccl_mod, "NcclCommunicator"):
             raise RuntimeError("cupy.cuda.nccl has no NcclCommunicator")
         count = cupy.cuda.runtime.getDeviceCount()
     except Exception as e:
@@ -160,16 +161,24 @@ class NcclGpuWorker(Actor):
         await allreduce(buf, buf)
         assert np.array_equal(cp.asnumpy(buf), np.full(5, sum_ranks, dtype=np.int32))
 
-        # --- reduce (root = group-local 1); non-root recv is ignored/untouched ---
+        # --- reduce (root = group-local 1); non-root recv is ignored/untouched.
+        # Every rank must issue the same number of matched collectives, so the
+        # short-recv and None-recv cases are two separate matched rounds.
         send = cp.full((4,), r + 1, dtype=int32)
         if r == root:
             recv = cp.full((4,), -7, dtype=int32)
             await reduce(send, recv, root=root)
             assert np.array_equal(cp.asnumpy(recv), np.full(4, sum_ranks, dtype=np.int32))
         else:
-            ignored = cp.full((1,), -5, dtype=int32)  # short + read-only-ish buffer
+            ignored = cp.full((1,), -5, dtype=int32)  # short buffer must stay untouched
             await reduce(send, ignored, root=root)
             assert np.array_equal(cp.asnumpy(ignored), np.array([-5], dtype=np.int32))
+        # round 2: non-root passes recv_data=None
+        if r == root:
+            recv_none = cp.full((4,), -8, dtype=int32)
+            await reduce(send, recv_none, root=root)
+            assert np.array_equal(cp.asnumpy(recv_none), np.full(4, sum_ranks, dtype=np.int32))
+        else:
             await reduce(send, None, root=root)  # None allowed on non-root
 
         # --- allgather ---
@@ -225,16 +234,16 @@ class NcclGpuWorker(Actor):
 
         # --- scatter: list form and contiguous block form (root = 1) ---
         pool = cp.get_default_memory_pool()
-        before = pool.used_bytes()
         if r == root:
             send_list = [cp.arange(4, dtype=int32) + 100 * i for i in range(P)]
         else:
             send_list = None
         recv = cp.full((4,), -1, dtype=int32)
+        before = pool.used_bytes()  # after user buffers are allocated
         await scatter(send_list, recv, root=root)
+        after = pool.used_bytes()
         expected = np.arange(4, dtype=np.int32) + 100 * r
         assert np.array_equal(cp.asnumpy(recv), expected), r
-        after = pool.used_bytes()
         assert after == before, (
             f"scatter list allocated device memory on rank {r}: {after - before} bytes"
         )
@@ -567,7 +576,7 @@ async def test_nccl_gpu_3rank_subgroups_overlap_and_recreate():
         # recreate the same member set [1,2] -> fresh communicator, works again
         names_12b = await asyncio.gather(*[w.new_group([1, 2]) for w in workers])
         name_12b = names_12b[1]
-        assert names_12b[0] is None and name_12b[2] == name_12b
+        assert names_12b[0] is None and names_12b[2] == name_12b
         res = await asyncio.gather(
             *[workers[i].subgroup_suite(name_12b, [1, 2], 1) for i in (1, 2)]
         )

@@ -33,9 +33,11 @@ import datetime
 import json
 import multiprocessing as mp
 import os
+import subprocess
 import sys
 import time
 import traceback
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -749,6 +751,63 @@ def test_failed_group_attempt_consumes_generation_and_retry_uses_new_uid(monkeyp
         env.session.close()
 
 
+def test_import_works_with_cupy_present_but_nccl_missing(tmp_path):
+    """T10: CuPy installed without a usable NCCL must not break import; error is clear."""
+    stub = tmp_path / "cupy"
+    stub.mkdir()
+    (stub / "__init__.py").write_text(
+        "class _Cuda:\n    pass\n\ncuda = _Cuda()\n", encoding="utf-8"
+    )
+    script = "\n".join(
+        [
+            "import xoscar.collective as c",
+            "from xoscar.collective import common",
+            "assert common.nccl_available() is False, 'NCCL reported available unexpectedly'",
+            "import xoscar.collective.backend.nccl_backend as nb",
+            "from types import SimpleNamespace",
+            "fake = SimpleNamespace(cuda=SimpleNamespace())",
+            "try:",
+            "    nb._resolve_nccl_module(fake)",
+            "except RuntimeError as e:",
+            "    assert 'NCCL' in str(e), str(e)",
+            "else:",
+            "    raise AssertionError('expected RuntimeError for missing NCCL')",
+            "# constructing an NCCL group must fail loudly with RuntimeError, not ImportError",
+            "from xoscar.collective.process_group import ProcessGroup, ProcessGroupNCCL",
+            "opts = ProcessGroup.Options()",
+            "opts.master_ip = '127.0.0.1'",
+            "opts.master_port = 0",
+            "try:",
+            "    ProcessGroupNCCL('127.0.0.1', 0, 0, 1, pg_options=opts).close()",
+            "except RuntimeError as e:",
+            "    assert 'NCCL' in str(e) or 'CuPy' in str(e) or 'cupy' in str(e), str(e)",
+            "else:",
+            "    raise AssertionError('expected RuntimeError when NCCL is unavailable')",
+            "print('import-without-nccl-ok')",
+        ]
+    )
+    env = os.environ.copy()
+    python_root = str(Path(__file__).resolve().parents[3])
+    env["PYTHONPATH"] = str(tmp_path) + os.pathsep + python_root
+    # Remove env vars that could make the child create a store before failing.
+    for key in (
+        "COLLECTIVE_MASTER_IP",
+        "COLLECTIVE_MASTER_PORT",
+        "COLLECTIVE_RANK_ADDRESS",
+        "COLLECTIVE_TIMEOUT",
+    ):
+        env.pop(key, None)
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    assert "import-without-nccl-ok" in proc.stdout
+
+
 # ---------------------------------------------------------------------------
 # T06/T10/T12/T13/T14 — unified NCCL data path (single rank recording)
 # ---------------------------------------------------------------------------
@@ -768,6 +827,19 @@ def make_cluster_pg(world, target_rank, *, timeout=5.0, **adapter_opts):
     env = ranks[target_rank]
     pg, adapter, rec = entries[target_rank]
     return env, pg, adapter, rec, ranks, entries
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_all_nine_dtypes_flow_through_nccl_data_path(dtype):
+    """T17d: all nine supported dtypes are accepted by the NCCL path."""
+    env, pg, adapter, rec = make_single()
+    send = env.arr((6,), dtype, ptr=0x1000)
+    recv = env.arr((6,), dtype, ptr=0x2000)
+    pg.allreduce(send, recv)
+    call = rec.of("all_reduce")[-1]
+    assert call["dtype"] == np.dtype(dtype)
+    assert call["count"] == 6
+    assert call["send_ptr"] == 0x1000 and call["recv_ptr"] == 0x2000
 
 
 def test_allreduce_records_operands_stream_and_null_stream(monkeypatch):
@@ -1614,7 +1686,9 @@ def _make_child_env(rank):
     return rec, fake
 
 
-def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_evt=None):
+def _exchange_worker(
+    rank, world, port, scenario, out_q, ready_evt=None, done_evt=None, barrier=None
+):
     """Subprocess entry point for real-TCPStore NCCL ID exchange tests."""
     import xoscar.collective.utils as cu  # noqa: F401
     from xoscar.collective.process_group import ProcessGroupNCCL  # noqa: F401
@@ -1630,10 +1704,19 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
         RecordingStore,
     )
 
+    def sync(timeout=180.0):
+        # Keep ranks in lockstep: WSL spawn/import can differ by many seconds
+        # under load, and a fast rank closing the session early resets the
+        # slow rank's store connection.
+        if barrier is not None:
+            barrier.wait(timeout=timeout)
+
     result = {"rank": rank, "ok": False}
     try:
         rec, fake = _make_child_env(rank)
-        timeout = 20.0 if scenario != "missing_member" else 1.5
+        # 5 s (not 1.5 s): TCPStore's connect timeout is truncated to whole
+        # seconds and WSL spawn/scheduling can delay startup noticeably under load.
+        timeout = 20.0 if scenario != "missing_member" else 5.0
         real = create_host_store("127.0.0.1", port, rank, world, timeout)
         proxy = RecordingStore(real)
         result["store_class"] = type(proxy).__name__
@@ -1651,13 +1734,9 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
         result["nonce_key_written"] = any(
             k == "xoscar/session/nonce" for k, _ in proxy.set_calls
         )
+        sync()  # all sessions + nonces established before any key exchange
 
         if scenario == "missing_member":
-            if ready_evt is not None:
-                if rank == 0:
-                    ready_evt.set()
-                else:
-                    ready_evt.wait(timeout=15.0)
             if rank == 2:
                 start = time.monotonic()
                 try:
@@ -1679,7 +1758,8 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
                 if rank == 2:
                     done_evt.set()
                 else:
-                    done_evt.wait(timeout=15.0)
+                    done_evt.wait(timeout=120.0)
+            sync()
             result["store"] = _store_record(proxy)
             session.close()
             result["ok"] = True
@@ -1706,6 +1786,7 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
             FakeCupyArray((4,), _np.float32, ptr=0x1000),
             FakeCupyArray((4,), _np.float32, ptr=0x2000),
         )
+        sync()
 
         subgroups = {}
         if scenario == "subgroup3":
@@ -1732,10 +1813,12 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
                     recv = FakeCupyArray((4,), __import__("numpy").float32, ptr=0x6000)
                     pg.allreduce(send, recv)
                 subgroups[str(members)] = entry
+                sync()
             # non-members keep using the default group after subgroup creation
             a = FakeCupyArray((4,), __import__("numpy").float32, ptr=0x7000)
             b = FakeCupyArray((4,), __import__("numpy").float32, ptr=0x8000)
             default_pg.allreduce(a, b)
+            sync()
 
         result.update(
             {
@@ -1760,6 +1843,7 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
                 ),
             }
         )
+        sync()
         session.close()
         result["closed"] = session.closed and session.store is None
         result["ok"] = True
@@ -1768,16 +1852,17 @@ def _exchange_worker(rank, world, port, scenario, out_q, ready_evt=None, done_ev
     out_q.put(result)
 
 
-def _run_exchange_workers(world, scenario, timeout=90):
+def _run_exchange_workers(world, scenario, timeout=240):
     ctx = mp.get_context("spawn")
     port = free_tcp_port()
     out_q = ctx.Queue()
     ready_evt = ctx.Event() if scenario == "missing_member" else None
     done_evt = ctx.Event() if scenario == "missing_member" else None
+    barrier = ctx.Barrier(world)
     procs = [
         ctx.Process(
             target=_exchange_worker,
-            args=(r, world, port, scenario, out_q, ready_evt, done_evt),
+            args=(r, world, port, scenario, out_q, ready_evt, done_evt, barrier),
             daemon=False,
         )
         for r in range(world)
@@ -1793,7 +1878,7 @@ def _run_exchange_workers(world, scenario, timeout=90):
             continue
         results[item["rank"]] = item
     for p in procs:
-        p.join(timeout=10)
+        p.join(timeout=15)
     for p in procs:
         if p.is_alive():
             p.terminate()
@@ -1925,9 +2010,9 @@ def test_real_tcpstore_subgroup_missing_member_times_out_bounded():
     assert missing["is_timeout"]
     assert "timed out" in missing["message"].lower()
     assert "nccl_id" in missing["message"]
-    assert "1.5" in missing["message"]
-    assert missing["elapsed"] < 10.0
-    assert missing["elapsed"] >= 1.0
+    assert "5.0" in missing["message"]
+    assert missing["elapsed"] < 25.0
+    assert missing["elapsed"] >= 3.0
     assert r2["group_registered"] is False
     assert r2["generation"] == 1  # failed attempt consumed generation 0
     # non-members / non-participants did not publish the subgroup ID key
