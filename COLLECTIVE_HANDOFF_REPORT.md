@@ -13,7 +13,7 @@
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
-| T01–T18 实现 | **全部落地**（T05/T10/T12/T14 真多卡拓扑、候选 profiler 与候选 Linux 全量见 §8/§10 的明确未验证项） | 状态/提交/证据见 §2；Windows 集成测试 **274 passed / 18 skipped / 4 deselected / 1 xpassed**（2026-12-18 00:37，集成 `9b417fb` 工作树）。 |
+| T01–T18 实现 | **全部落地**（T05/T10/T12/T14 真多卡拓扑、候选 profiler 与候选 Linux 全量见 §8/§10 的明确未验证项） | 状态/提交/证据见 §2；Windows 集成测试 **274 passed / 18 skipped / 4 deselected / 1 xpassed**（2026-12-18 01:11，`71a7b30`；00:37 在 `9b417fb` 工作树同结果）。 |
 | T19 测试、CI 与多 GPU 覆盖 | **完成（Windows/libuv 集成全量；Linux/TCP 各分支验证；单 GPU 多 rank NCCL 真机 2/3-rank 子组验证）**；真多卡、旧 `test_nccl.py` 重构后真机复测、WSL 集成全量待补 | 见 §3 与 §8.2：Windows 基线 27p/17s → 最终 274p/18s/4d/1xp；`test_core` Windows 原生 2/2；GPU 测试 gating 兼容 2 GPU 或单 GPU+NCCL≥2.32；CI `-m "cuda or nixl"` 收到 4 个 cuda 测试。 |
 | T20 可复现 benchmark 与回归报告 | **基线 + Windows 候选已测**（full 417 行、256 MiB、overlap、T07、T08/T11/T18 专项）；Linux/NCCL 候选因 WSL GPU 事件未跑 | 见 §4、§8.3–§8.6；`python/benchmarks/` 脚本 + `results/` 原始 JSON；overlap efficiency 基线 0.05 → 候选 **~1.00**。 |
 | T17e 文档/示例 | 完成：`doc/source/user_guide/collective.rst`（含生命周期/stream/executor/workspace 等 5 节新增）、`python/examples/collective_demo.py`（补 CUDA event 依赖）、pyi/存根/核心 docstring 同步 | 见 §6、§8.6。 |
@@ -649,8 +649,13 @@ PYTHONPATH=<integration>/python /mnt/d/venvs/xoscar-wsl/bin/python python/benchm
 python -m pytest python\xoscar\collective\tests -m "not cuda" -q -rs -rxX --timeout=180
 ```
 
-结果：**274 passed, 18 skipped, 4 deselected, 1 xpassed, 0 failed in 129.53s**
-（`notes/t11-phase2-windows-suite.log`；lead 最终复跑 `notes/integration-final-windows-tests.log`）。
+结果：**274 passed, 18 skipped, 4 deselected, 1 xpassed, 0 failed**：00:37 `9b417fb` 工作树 129.53 s（`notes/t11-phase2-windows-suite.log`）；lead 最终在 `71a7b30` 复跑 148.31 s（`notes/integration-final-windows-tests.log`）同结果。
+
+> 最终复跑曾出现 1 次 `test_lifecycle_repeated_cycles_resource_accounting` 失败（4 轮 teardown 后 handle 570 > 基线 558+10）：
+> 根因是已退出 executor 的 `Thread` 对象仍处于 `executor -> Thread -> bound _worker_main -> executor` 引用环中，
+> Windows 线程句柄要等循环 GC 才释放（每轮 +1）。`71a7b30` 在 worker 退出时清空 `self._worker` 断环，并让
+> `_process_stats()` 采样前 `gc.collect()` 区分“待 GC 循环垃圾”和活跃资源；`test_execution.py`+`test_group_lifecycle.py`
+> 35 passed，最终全量 274 passed / 148.31 s 再次通过。
 相对基线 27p/17s/1d 的增量包括：验证层 87、Gloo 绑定/算法/位运算/ASAN 用例、NCCL mock 46、
 生命周期 11、执行器 24+8、entry cache 11、workspace 4、跨平台 Gloo、参数策略与 Linux 专属 skip。
 
